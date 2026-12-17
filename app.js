@@ -881,7 +881,7 @@ async function openPatientDetails(patientId) {
     const statusLabel={registered:"ลงทะเบียนแล้ว",waiting:"รอตรวจ",screened:"ตรวจแล้ว",referred:"ส่งต่อ",cancelled:"ยกเลิก"};
     const regMarkup=registrations.length?registrations.map((reg)=>{
       const event=reg.outreach_events||{};
-      const resultRows=screenings.filter((item)=>item.registration_id===reg.id && hasScreeningResults(item));
+      const resultRows=screenings.filter((item)=>item.registration_id===reg.id);
       const resultMarkup=resultRows.length?resultRows.map((item)=>{
         const values=[
           ["น้ำหนัก",item.weight_kg===null?"":item.weight_kg+" kg"],
@@ -892,7 +892,7 @@ async function openPatientDetails(patientId) {
           ["น้ำตาล",item.glucose_mg_dl===null?"":item.glucose_mg_dl+" mg/dL"],
           ["งดอาหาร",({fasting:"งดอาหาร",not_fasting:"ไม่งดอาหาร",unknown:"ไม่ทราบ"})[item.fasting_status]||""]
         ].filter((pair)=>pair[1]!==null&&pair[1]!==undefined&&pair[1]!=="");
-        return "<div class='notice' style='margin-top:8px'><div class='row space-between'><strong>ผลตรวจ "+fmtDate(item.checked_at)+"</strong>"+(canAdmin()?"<button class='btn danger small' data-delete-screening='"+item.id+"'>ลบผลตรวจ</button>":"")+"</div><div class='small-text' style='margin-top:4px'>"+values.map((pair)=>esc(pair[0])+": "+esc(pair[1])).join(" · ")+"</div>"+(item.notes?"<div class='small-text'>หมายเหตุ: "+esc(item.notes)+"</div>":"")+"</div>";
+        return "<div class='notice' style='margin-top:8px'><div class='row space-between'><strong>ผลตรวจ "+fmtDate(item.checked_at)+"</strong>"+(canAdmin()?"<button class='btn danger small' data-delete-screening='"+item.id+"' data-registration-id='"+reg.id+"'>ลบผลตรวจ</button>":"")+"</div><div class='small-text' style='margin-top:4px'>"+values.map((pair)=>esc(pair[0])+": "+esc(pair[1])).join(" · ")+"</div>"+(item.notes?"<div class='small-text'>หมายเหตุ: "+esc(item.notes)+"</div>":"")+"</div>";
       }).join(""):"<div class='small-text' style='margin-top:8px'>ยังไม่มีผลตรวจที่บันทึก</div>";
       return "<div class='card' style='box-shadow:none'><div class='row space-between'><div><strong>"+esc(event.title||"รอบออกหน่วย")+"</strong><div class='small-text'>"+fmtDate(event.event_date)+" · "+esc(event.location||"ไม่ระบุสถานที่")+"</div></div><span class='badge'>"+esc(statusLabel[reg.status]||reg.status||"—")+"</span></div>"+resultMarkup+"</div>";
     }).join(""):"<div class='empty-state'>ยังไม่มีประวัติการลงทะเบียน</div>";
@@ -913,6 +913,12 @@ async function openPatientDetails(patientId) {
       try{
         const result=await db.from("screenings").delete().eq("id",deleteButton.dataset.deleteScreening);
         if(result.error)throw result.error;
+        const remaining=await db.from("screenings").select("id").eq("registration_id",deleteButton.dataset.registrationId).limit(1);
+        if(remaining.error)throw remaining.error;
+        if(!remaining.data?.length){
+          const statusResult=await db.from("registrations").update({status:"registered"}).eq("id",deleteButton.dataset.registrationId);
+          if(statusResult.error)toast("ลบผลตรวจแล้ว แต่ปรับสถานะลงทะเบียนไม่สำเร็จ: "+statusResult.error.message,"error");
+        }
         toast("ลบผลตรวจแล้ว","success");
         closePatientModal(backdrop);
         await openPatientDetails(patientId);
