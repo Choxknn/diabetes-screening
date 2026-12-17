@@ -1092,8 +1092,10 @@ async function renderPatients() {
         const result=await db.rpc("admin_delete_patient_record",{p_patient_id:patientId});
         if(result.error)throw result.error;
         state.patients=state.patients.filter((item)=>item.id!==patientId);
+        searchMatch=null;state.patientSearchQuery="";
+        $("#patient-search").value="";
         toast("ลบข้อมูลผู้รับบริการและประวัติที่เกี่ยวข้องแล้ว","success");
-        draw(state.patientSearchQuery);
+        draw("");
       }catch(error){
         button.disabled=false;
         toast("ลบข้อมูลไม่สำเร็จ: "+(error.message||error),"error");
