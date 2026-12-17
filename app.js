@@ -20,7 +20,9 @@ const state = {
   },
   currentPrint: null, currentTemplate: null, selectedPrintTemplate: "", selectedElementId: null, patientSearchQuery: "",
   templateElements: [], templateBackgroundUrl: null, templateBackgroundType: null,
-  templateBackgroundPath: null, templateCanvasData: null
+  templateBackgroundPath: null, templateCanvasData: null,
+  templateSelectedIds: [], templateSnapEnabled: true, templateGridStep: 2,
+  templatePreviewMode: false
 };
 const personalFields = [
   ["first_name","ชื่อ"],["last_name","นามสกุล"],["national_id","เลขประจำตัวประชาชน"],
@@ -1099,7 +1101,22 @@ async function renderTemplates() {
         <div class="divider"></div><div class="field"><label>ขนาดกระดาษ</label><select id="template-size"><option value="A4">A4 · 210 × 297 mm</option><option value="A5">A5 · 148 × 210 mm</option><option value="A6">A6 · 105 × 148 mm</option></select></div>
       </div>
       <div class="card"><div class="row space-between" style="margin-bottom:10px"><strong style="font-size:12px">พื้นที่จัดวางแบบฟอร์ม</strong><span class="small-text">ลากกรอบเพื่อย้ายตำแหน่ง</span></div>
+        <div class="template-toolbar">
+          <button class="btn secondary small" id="template-preview-toggle">ดูตัวอย่างเอกสาร</button>
+          <label class="checkbox-row"><input type="checkbox" id="template-snap" checked> ล็อกแนวกริด</label>
+          <div class="field template-grid-step"><label for="template-grid-step">ระยะกริด</label><select id="template-grid-step"><option value="1">1 mm</option><option value="2" selected>2 mm</option><option value="5">5 mm</option><option value="10">10 mm</option></select></div>
+          <span class="small-text" id="template-selection-count">เลือก 0 กรอบ · Shift+คลิก เพื่อเลือกหลายกรอบ</span>
+        </div>
+        <div class="template-align-toolbar">
+          <button class="btn secondary small" data-template-align="equal-h">ระยะ X เท่ากัน</button>
+          <button class="btn secondary small" data-template-align="equal-v">ระยะ Y เท่ากัน</button>
+          <button class="btn secondary small" data-template-align="same-w">กว้างเท่ากัน</button>
+          <button class="btn secondary small" data-template-align="same-h">สูงเท่ากัน</button>
+          <button class="btn secondary small" data-template-align="left">ชิดซ้าย</button>
+          <button class="btn secondary small" data-template-align="top">ชิดบน</button>
+        </div>
         <div class="paper-stage"><div class="paper" id="template-paper"><div class="empty-state">เพิ่มกรอบจากเครื่องมือด้านซ้าย</div></div></div>
+        <div class="small-text template-preview-hint" id="template-preview-hint">ตัวอย่างใช้ข้อมูลจำลอง · Shift+คลิกเลือกหลายกรอบ แล้วใช้ปุ่มจัดแนว/ปรับขนาดให้เท่ากัน</div>
       </div>
       <div class="card"><h3 class="section-title">คุณสมบัติกรอบ</h3><div id="element-properties" class="template-props"><div class="small-text">เลือกกรอบบนกระดาษเพื่อแก้ไขตำแหน่ง</div></div><div class="divider"></div>
         <h3 class="section-title">แบบฟอร์มที่บันทึก</h3><div class="stack">${templates.map((t)=>"<button class='tool-item' data-template-id='"+t.id+"'>▤ "+esc(t.name)+"</button>").join("")||"<div class='small-text'>ยังไม่มีแบบฟอร์มที่บันทึก</div>"}</div>
@@ -1107,8 +1124,23 @@ async function renderTemplates() {
     </div>`;
   drawTemplate();
   $("#template-size").value=state.currentTemplate.paper_size||"A4";
+  $("#template-preview-toggle").onclick=()=>{
+    state.templatePreviewMode=!state.templatePreviewMode;
+    drawTemplate();
+  };
+  $("#template-snap").checked=state.templateSnapEnabled;
+  $("#template-snap").onchange=()=>{
+    state.templateSnapEnabled=$("#template-snap").checked;
+    drawTemplate();
+  };
+  $("#template-grid-step").value=String(state.templateGridStep);
+  $("#template-grid-step").onchange=()=>{
+    state.templateGridStep=Number($("#template-grid-step").value)||2;
+    drawTemplate();
+  };
+  $("[data-template-align]").forEach((button)=>button.onclick=()=>performTemplateAlignment(button.dataset.templateAlign));
   document.querySelectorAll("[data-add-field]").forEach((button)=>button.onclick=()=>addTemplateField(button.dataset.addField));
-  $("#new-template").onclick=()=>{state.currentTemplate={id:null,name:"แบบฟอร์มใหม่",paper_size:"A4",orientation:"portrait",page_width_mm:210,page_height_mm:297,elements:[],background_storage_path:null,print_preferences:{}};state.templateElements=[];state.templateBackgroundUrl=null;state.templateBackgroundPath=null;state.templateBackgroundType=null;state.templateCanvasData=null;renderTemplates();};
+  $("#new-template").onclick=()=>{state.currentTemplate={id:null,name:"แบบฟอร์มใหม่",paper_size:"A4",orientation:"portrait",page_width_mm:210,page_height_mm:297,elements:[],background_storage_path:null,print_preferences:{}};state.templateElements=[];state.templateSelectedIds=[];state.selectedElementId=null;state.templatePreviewMode=false;state.templateBackgroundUrl=null;state.templateBackgroundPath=null;state.templateBackgroundType=null;state.templateCanvasData=null;renderTemplates();};
   $("#sample-template").onclick=loadSampleTemplate;
   $("#template-size").onchange=()=>{
     const dimensions=getPaperDimensions($("#template-size").value,state.currentTemplate.orientation||"portrait");
@@ -1143,11 +1175,13 @@ function loadSampleTemplate() {
     make("custom_text","ลงชื่อผู้รับบริการ ........................................................",10,218,92,10,10),
     make("custom_text","ลงชื่อเจ้าหน้าที่ ........................................................",110,218,90,10,10)
   ];
-  state.selectedElementId=null;state.templateBackgroundUrl=null;state.templateBackgroundPath=null;state.templateBackgroundType=null;state.templateCanvasData=null;
+  state.selectedElementId=null;state.templateSelectedIds=[];state.templatePreviewMode=false;state.templateBackgroundUrl=null;state.templateBackgroundPath=null;state.templateBackgroundType=null;state.templateCanvasData=null;
   renderTemplates();toast("โหลดแบบฟอร์มตัวอย่างแล้ว สามารถลากและแก้ไขได้ ก่อนกดบันทึกแบบฟอร์ม","success");
 }
 function selectTemplate(template) {
   state.currentTemplate=structuredClone(template);
+  state.templateSelectedIds=[];
+  state.templatePreviewMode=false;
   const dimensions=getPaperDimensions(state.currentTemplate.paper_size||"A4",state.currentTemplate.orientation||"portrait");
   state.currentTemplate.page_width_mm=Number(state.currentTemplate.page_width_mm)||dimensions.width;
   state.currentTemplate.page_height_mm=Number(state.currentTemplate.page_height_mm)||dimensions.height;
@@ -1161,52 +1195,214 @@ function addTemplateField(key) {
   const option=fieldOptions.find((item)=>item[0]===key);
   const dimensions=templateDimensions();
   const element={id:crypto.randomUUID(),key,label:option?.[1]||key,x:10,y:10+state.templateElements.length*9,w:key==="screening_table"?Math.max(40,dimensions.width-20):key==="full_name"?70:48,h:key==="screening_table"?90:8,fontSize:key==="screening_table"?8:11,show_label:false};
-  state.templateElements.push(element);state.selectedElementId=element.id;drawTemplate();renderElementProperties();
+  state.templateElements.push(element);state.selectedElementId=element.id;state.templateSelectedIds=[element.id];state.templatePreviewMode=false;drawTemplate();renderElementProperties();
+}
+function templatePreviewValue(element) {
+  const sample = {
+    full_name:"นาย ตัวอย่าง ทดสอบ",first_name:"ตัวอย่าง",last_name:"ทดสอบ",
+    national_id:"1-2345-67890-12-3",national_id_last4:"12-3",
+    date_of_birth:"01 ม.ค. 2535",age:"34 ปี",phone:"08X-XXX-XXXX",
+    address:"99/9 ตำบลตัวอย่าง อำเภอตัวอย่าง จังหวัดตัวอย่าง",
+    last_weight:"60.0 kg",last_glucose:"98 mg/dL",last_bp:"120/80",
+    current_blank:"________________",event_title:"กิจกรรมตรวจคัดกรองเบาหวาน",
+    event_date:"17 ธ.ค. 2569",registration_date:"17 ธ.ค. 2569",
+    sex:"ไม่ระบุ"
+  };
+  if(element.key==="custom_text")return esc(element.label||"ข้อความตัวอย่าง");
+  return esc(sample[element.key]||"ตัวอย่างข้อมูล");
+}
+function templateScreeningPreviewTable() {
+  const rows=[
+    ["น้ำหนัก (kg)","60.0",""],
+    ["ส่วนสูง (cm)","165",""],
+    ["BMI","22.0",""],
+    ["รอบเอว (cm)","80",""],
+    ["ความดันตัวบน (mmHg)","120",""],
+    ["ความดันตัวล่าง (mmHg)","80",""],
+    ["น้ำตาลในเลือด (mg/dL)","98",""],
+    ["การงดอาหาร","งดอาหาร",""]
+  ];
+  return "<table class='template-preview-table'><thead><tr><th>รายการตรวจ</th><th>ผลตรวจล่าสุด (พ.ศ. 2569)</th><th>ผลตรวจปีปัจจุบัน</th></tr></thead><tbody>"+
+    rows.map((row)=>"<tr><td>"+row[0]+"</td><td>"+row[1]+"</td><td>"+row[2]+"</td></tr>").join("")+"</tbody></table>";
 }
 function drawTemplate() {
-  const paper=$("#template-paper"); if(!paper)return;
+  const paper=$("#template-paper");if(!paper)return;
   const dimensions=templateDimensions();
+  const selectedIds=state.templateSelectedIds?.length?state.templateSelectedIds:[state.selectedElementId].filter(Boolean);
+  const preview=!!state.templatePreviewMode;
   paper.style.aspectRatio=dimensions.width+" / "+dimensions.height;
-  paper.innerHTML="<div class='small-text' style='position:absolute;left:8px;top:5px;color:#9aabb8;pointer-events:none'>"+(state.currentTemplate.paper_size||"A4")+" · "+dimensions.width+" × "+dimensions.height+" mm</div>"+state.templateElements.map((el)=>"<div class='paper-element "+(el.id===state.selectedElementId?"selected":"")+"' data-element-id='"+el.id+"' style='left:"+(el.x/dimensions.width*100)+"%;top:"+(el.y/dimensions.height*100)+"%;width:"+(el.w/dimensions.width*100)+"%;height:"+(el.h/dimensions.height*100)+"%;font-size:"+Math.max(8,el.fontSize||11)+"px'>"+esc(el.label)+"<span class='handle' title='ลากเพื่อปรับขนาด'></span></div>").join("");
-  paper.style.backgroundImage=state.templateBackgroundUrl && state.templateBackgroundType!=="application/pdf" ? "url('"+state.templateBackgroundUrl+"')" : "none";
+  paper.classList.toggle("template-preview-mode",preview);
+  paper.style.backgroundImage=state.templateBackgroundUrl&&state.templateBackgroundType!=="application/pdf"?"url('"+state.templateBackgroundUrl+"')":"none";
+  paper.style.backgroundSize="100% 100%";
+  const gridOverlay=!preview&&state.templateSnapEnabled
+    ? "<div class='template-grid-overlay' style='background-size:"+((state.templateGridStep/dimensions.width)*100)+"% "+((state.templateGridStep/dimensions.height)*100)+"%'></div>"
+    : "";
+  const elements=state.templateElements.map((el)=>{
+    const selected=selectedIds.includes(el.id);
+    const style="left:"+(el.x/dimensions.width*100)+"%;top:"+(el.y/dimensions.height*100)+"%;width:"+(el.w/dimensions.width*100)+"%;height:"+(el.h/dimensions.height*100)+"%;font-size:"+Math.max(8,(el.fontSize||11)*1.25)+"px";
+    const label=el.show_label&&el.key!=="custom_text"&&el.key!=="screening_table"
+      ? "<span class='template-preview-label'>"+esc(el.label)+": </span>" : "";
+    const content=el.key==="screening_table"
+      ? templateScreeningPreviewTable()
+      : label+templatePreviewValue(el);
+    const classes="paper-element "+(selected&&!preview?"selected ":"")+(el.key==="screening_table"?"template-table-element ":"")+(el.locked_size?"locked-size":"");
+    return "<div class='"+classes+"' data-element-id='"+el.id+"' style='"+style+"'>"+content+(!preview?"<span class='handle' title='ลากเพื่อปรับขนาด'></span>":"")+"</div>";
+  }).join("");
+  paper.innerHTML=gridOverlay+"<div class='template-alignment-guides' id='template-alignment-guides'></div>"+elements;
+  if(state.templateBackgroundType==="application/pdf"&&state.templateCanvasData){
+    const canvas=document.createElement("img");canvas.src=state.templateCanvasData;
+    canvas.style.cssText="position:absolute;inset:0;width:100%;height:100%;object-fit:fill;pointer-events:none;z-index:0";
+    paper.prepend(canvas);
+  }
+  const previewButton=$("#template-preview-toggle");
+  if(previewButton)previewButton.textContent=preview?"กลับไปแก้ไข":"ดูตัวอย่างเอกสาร";
+  const hint=$("#template-preview-hint");
+  if(hint)hint.textContent=preview?"โหมดตัวอย่างเหมือนเอกสารพิมพ์ · กดกลับไปแก้ไขเพื่อปรับตำแหน่งและข้อมูล":"ตัวอย่างใช้ข้อมูลจำลอง · Shift+คลิกเลือกหลายกรอบ แล้วใช้ปุ่มจัดแนว/ปรับขนาดให้เท่ากัน";
+  const count=$("#template-selection-count");
+  if(count)count.textContent="เลือก "+selectedIds.length+" กรอบ · Shift+คลิก เพื่อเลือกหลายกรอบ";
+  $$("[data-template-align]").forEach((button)=>{button.disabled=preview||selectedIds.length<(button.dataset.templateAlign.startsWith("equal")?3:2);});
+  if(preview)return;
   $$(".paper-element",paper).forEach((node)=>{
     node.addEventListener("pointerdown",(event)=>{
       event.preventDefault();
-      const resize=event.target.classList.contains("handle");
       const id=node.dataset.elementId;
-      state.selectedElementId=id; renderElementProperties(); drawTemplate();
+      const resize=event.target.classList.contains("handle");
+      const multi=event.shiftKey||event.ctrlKey||event.metaKey;
+      let selected=state.templateSelectedIds?.slice()||[];
+      if(multi){
+        selected=selected.includes(id)?selected.filter((value)=>value!==id):[...selected,id];
+        if(!selected.length)selected=[id];
+      }else if(!selected.includes(id)){
+        selected=[id];
+      }
+      state.templateSelectedIds=selected;
+      state.selectedElementId=id;
+      renderElementProperties();
+      drawTemplate();
       const el=state.templateElements.find((item)=>item.id===id);
+      if(!el)return;
+      const group=selected.map((selectedId)=>state.templateElements.find((item)=>item.id===selectedId)).filter(Boolean);
+      if(resize&&el.locked_size){toast("กรอบนี้ล็อกขนาดอยู่ ให้ปลดล็อกในคุณสมบัติกรอบก่อนปรับขนาด","info");return;}
       const target=$("[data-element-id='"+id+"']",paper);
       const rect=paper.getBoundingClientRect();
       const startX=event.clientX,startY=event.clientY;
       const startLeft=el.x,startTop=el.y,startWidth=el.w,startHeight=el.h;
+      const initial=group.map((item)=>({id:item.id,x:item.x,y:item.y,w:item.w,h:item.h}));
+      const guides=$("#template-alignment-guides",paper);
       target.setPointerCapture?.(event.pointerId);
+      const clearGuides=()=>{if(guides)guides.innerHTML="";};
+      const snapAxis=(position,size,axis,excluded)=>{
+        let next=position,guide=null,best=2.1;
+        const other=state.templateElements.filter((item)=>!excluded.includes(item.id));
+        const offsets=[0,size/2,size];
+        for(const item of other){
+          const origin=axis==="x"?item.x:item.y;
+          const extent=axis==="x"?item.w:item.h;
+          const candidates=[origin,origin+extent/2,origin+extent];
+          for(let i=0;i<offsets.length;i++)for(const candidate of candidates){
+            const delta=candidate-(position+offsets[i]);
+            if(Math.abs(delta)<best){best=Math.abs(delta);next=position+delta;guide=candidate;}
+          }
+        }
+        return {position:next,guide};
+      };
+      const addGuide=(axis,value)=>{
+        if(!guides||value===null)return;
+        const line=document.createElement("div");
+        line.className="template-alignment-guide "+(axis==="x"?"vertical":"horizontal");
+        if(axis==="x")line.style.left=(value/dimensions.width*100)+"%";
+        else line.style.top=(value/dimensions.height*100)+"%";
+        guides.appendChild(line);
+      };
       const move=(moveEvent)=>{
-        const dx=(moveEvent.clientX-startX)/rect.width*dimensions.width;
-        const dy=(moveEvent.clientY-startY)/rect.height*dimensions.height;
+        let dx=(moveEvent.clientX-startX)/rect.width*dimensions.width;
+        let dy=(moveEvent.clientY-startY)/rect.height*dimensions.height;
         if(resize){
-          el.w=Math.max(5,Math.min(dimensions.width-startLeft,startWidth+dx));
-          el.h=Math.max(4,Math.min(dimensions.height-startTop,startHeight+dy));
-          target.style.width=(el.w/dimensions.width*100)+"%";
-          target.style.height=(el.h/dimensions.height*100)+"%";
+          let nextW=Math.max(5,Math.min(dimensions.width-startLeft,startWidth+dx));
+          let nextH=Math.max(4,Math.min(dimensions.height-startTop,startHeight+dy));
+          if(state.templateSnapEnabled){
+            const step=state.templateGridStep||2;
+            nextW=Math.max(5,Math.round(nextW/step)*step);
+            nextH=Math.max(4,Math.round(nextH/step)*step);
+          }
+          el.w=nextW;el.h=nextH;
           const w=$("#prop-w"),h=$("#prop-h");
           if(w)w.value=el.w.toFixed(1);if(h)h.value=el.h.toFixed(1);
         }else{
-          el.x=Math.max(0,Math.min(dimensions.width-el.w,startLeft+dx));
-          el.y=Math.max(0,Math.min(dimensions.height-el.h,startTop+dy));
-          target.style.left=(el.x/dimensions.width*100)+"%";target.style.top=(el.y/dimensions.height*100)+"%";
+          let nextX=startLeft+dx,nextY=startTop+dy;
+          clearGuides();
+          let guideX=null,guideY=null;
+          if(state.templateSnapEnabled){
+            const step=state.templateGridStep||2;
+            nextX=Math.round(nextX/step)*step;
+            nextY=Math.round(nextY/step)*step;
+          }
+          const snapX=snapAxis(nextX,el.w,"x",selected);
+          const snapY=snapAxis(nextY,el.h,"y",selected);
+          if(snapX.guide!==null){nextX=snapX.position;guideX=snapX.guide;}
+          if(snapY.guide!==null){nextY=snapY.position;guideY=snapY.guide;}
+          const minDx=Math.max(...initial.map((item)=>-item.x));
+          const maxDx=Math.min(...initial.map((item)=>dimensions.width-item.x-item.w));
+          const minDy=Math.max(...initial.map((item)=>-item.y));
+          const maxDy=Math.min(...initial.map((item)=>dimensions.height-item.y-item.h));
+          dx=Math.max(minDx,Math.min(maxDx,nextX-startLeft));
+          dy=Math.max(minDy,Math.min(maxDy,nextY-startTop));
+          initial.forEach((item)=>{
+            const current=state.templateElements.find((value)=>value.id===item.id);
+            if(!current)return;
+            current.x=item.x+dx;current.y=item.y+dy;
+            const elementNode=$("[data-element-id='"+item.id+"']",paper);
+            if(elementNode){elementNode.style.left=(current.x/dimensions.width*100)+"%";elementNode.style.top=(current.y/dimensions.height*100)+"%";}
+          });
+          if(guideX!==null)addGuide("x",guideX);
+          if(guideY!==null)addGuide("y",guideY);
           const x=$("#prop-x"),y=$("#prop-y");
           if(x)x.value=el.x.toFixed(1);if(y)y.value=el.y.toFixed(1);
         }
+        const w=$("#prop-w"),h=$("#prop-h");
+        if(resize){if(w)w.value=el.w.toFixed(1);if(h)h.value=el.h.toFixed(1);}
       };
-      const up=()=>{window.removeEventListener("pointermove",move);window.removeEventListener("pointerup",up);};
-      window.addEventListener("pointermove",move);window.addEventListener("pointerup",up);
+      const up=()=>{
+        window.removeEventListener("pointermove",move);
+        window.removeEventListener("pointerup",up);
+        window.removeEventListener("pointercancel",up);
+        clearGuides();
+        renderElementProperties();
+      };
+      window.addEventListener("pointermove",move);
+      window.addEventListener("pointerup",up);
+      window.addEventListener("pointercancel",up);
     });
   });
-  if(state.templateBackgroundType==="application/pdf" && state.templateCanvasData){
-    const canvas=document.createElement("img");canvas.src=state.templateCanvasData;canvas.style.cssText="position:absolute;inset:0;width:100%;height:100%;object-fit:fill;pointer-events:none";
-    paper.prepend(canvas);
+}
+function performTemplateAlignment(action) {
+  const ids=state.templateSelectedIds?.length?state.templateSelectedIds:[state.selectedElementId].filter(Boolean);
+  const selected=ids.map((id)=>state.templateElements.find((item)=>item.id===id)).filter(Boolean);
+  if(selected.length<(action.startsWith("equal")?3:2)){toast("เลือกกรอบอย่างน้อย "+(action.startsWith("equal")?3:2)+" กรอบก่อน","info");return;}
+  const dimensions=templateDimensions();
+  if(action==="same-w"||action==="same-h"){
+    const reference=selected[0];
+    selected.forEach((item)=>{
+      if(action==="same-w")item.w=Math.min(reference.w,dimensions.width-item.x);
+      else item.h=Math.min(reference.h,dimensions.height-item.y);
+    });
+  }else if(action==="left"){
+    const x=Math.min(...selected.map((item)=>item.x));selected.forEach((item)=>item.x=x);
+  }else if(action==="top"){
+    const y=Math.min(...selected.map((item)=>item.y));selected.forEach((item)=>item.y=y);
+  }else{
+    const horizontal=action==="equal-h";
+    const axis=horizontal?"x":"y",size=horizontal?"w":"h";
+    const ordered=selected.slice().sort((a,b)=>a[axis]-b[axis]);
+    const first=ordered[0],last=ordered[ordered.length-1];
+    const totalMiddle=ordered.slice(1,-1).reduce((sum,item)=>sum+item[size],0);
+    const available=(last[axis]-(first[axis]+first[size]))-totalMiddle;
+    const gap=Math.max(0,available/(ordered.length-1));
+    let cursor=first[axis]+first[size];
+    ordered.slice(1,-1).forEach((item)=>{item[axis]=cursor+gap;cursor=item[axis]+item[size];});
   }
+  drawTemplate();renderElementProperties();
+  toast("จัดแนวกรอบเรียบร้อย","success");
 }
 function renderElementProperties() {
   const box=$("#element-properties");if(!box)return;
@@ -1216,15 +1412,18 @@ function renderElementProperties() {
   box.innerHTML=`
     <div class="field"><label>ชื่อกรอบ / ข้อความอิสระ</label><input id="prop-label" value="${esc(el.label)}"></div>
     <div class="field"><label>เชื่อมกับข้อมูล</label><select id="prop-key">${fieldOptions.map(([key,label])=>"<option value='"+key+"' "+(el.key===key?"selected":"")+">"+label+"</option>").join("")}</select></div>
-    <label class="checkbox-row"><input id="prop-show-label" type="checkbox" ${el.show_label?"checked":""}> แสดงชื่อข้อมูลกำกับ</label>
+    ${el.key!=="custom_text"&&el.key!=="screening_table"?"<label class='checkbox-row'><input id='prop-show-label' type='checkbox' "+(el.show_label?"checked":"")+"> แสดง/ซ่อนชื่อกรอบบนเอกสาร</label>":""}
+    <label class="checkbox-row"><input id="prop-locked-size" type="checkbox" ${el.locked_size?"checked":""}> ล็อกขนาดกรอบ ไม่ให้ยืด/หด</label>
     <div class="form-grid"><div class="field"><label>X (mm)</label><input id="prop-x" type="number" min="0" max="${dimensions.width}" step=".5" value="${el.x.toFixed(1)}"></div><div class="field"><label>Y (mm)</label><input id="prop-y" type="number" min="0" max="${dimensions.height}" step=".5" value="${el.y.toFixed(1)}"></div>
     <div class="field"><label>กว้าง (mm)</label><input id="prop-w" type="number" min="5" max="${dimensions.width}" step=".5" value="${el.w}"></div><div class="field"><label>สูง (mm)</label><input id="prop-h" type="number" min="4" max="${dimensions.height}" step=".5" value="${el.h}"></div></div>
     <div class="field"><label>ขนาดตัวอักษร (pt)</label><input id="prop-font" type="number" min="6" max="32" value="${el.fontSize||11}"></div>
     <button class="btn danger small" id="delete-element">ลบกรอบนี้</button>`;
   const bind=(id,key,convert=(value)=>value)=>$("#"+id).addEventListener("change",(event)=>{el[key]=convert(event.target.value);drawTemplate();});
   bind("prop-label","label");bind("prop-key","key");bind("prop-x","x",Number);bind("prop-y","y",Number);bind("prop-w","w",Number);bind("prop-h","h",Number);bind("prop-font","fontSize",Number);
-  $("#prop-show-label").onchange=()=>{el.show_label=$("#prop-show-label").checked;};
-  $("#delete-element").onclick=()=>{state.templateElements=state.templateElements.filter((item)=>item.id!==el.id);state.selectedElementId=null;drawTemplate();renderElementProperties();};
+  const showLabel=$("#prop-show-label");
+  if(showLabel)showLabel.onchange=()=>{el.show_label=showLabel.checked;drawTemplate();renderElementProperties();};
+  $("#prop-locked-size").onchange=()=>{el.locked_size=$("#prop-locked-size").checked;drawTemplate();renderElementProperties();};
+  $("#delete-element").onclick=()=>{state.templateElements=state.templateElements.filter((item)=>item.id!==el.id);state.templateSelectedIds=(state.templateSelectedIds||[]).filter((id)=>id!==el.id);state.selectedElementId=null;drawTemplate();renderElementProperties();};
 }
 async function uploadTemplateBackground(event) {
   const file=event.target.files?.[0];if(!file)return;
