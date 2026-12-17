@@ -8,11 +8,12 @@
 - Supabase Auth + PostgreSQL + Row Level Security.
 - Private Supabase Storage bucket for templates and attachments.
 - Supabase Edge Function `patient-identity` handles national-ID lookup and registration.
+- A second phone can be paired once as a persistent scanner; the owner can revoke it from the registration page before changing phones.
 - Offline application shell and encrypted local queue for registrations created while offline.
 
 ## Production status
 
-The repository contains the first connected application release. It includes same-device OCR and a one-time QR scan bridge for a second phone. Before using real patient data, finish owner provisioning and verify Auth redirect URLs. OCR runs on the scanning device and must always be manually verified; card photos are not uploaded.
+The repository contains the first connected application release. It includes same-device OCR and a persistent second-phone scanner. The first pairing QR expires after 5 minutes, but the paired phone remains connected across scans and page reloads until the owner presses “รีเซ็ต / เปลี่ยนมือถือ” on the desktop. OCR isolates the ID-number band, runs two image-preprocessing passes, and checks the Thai ID checksum before treating a result as clear. Name text is review-only and is not auto-filled because OCR can misread Thai characters. Before using real patient data, finish a privacy/security review, role tests, backup/restore test, printer calibration, and field testing. OCR runs on the scanning device; card photos are not uploaded.
 
 ## First administrator setup
 
@@ -27,7 +28,7 @@ The repository contains the first connected application release. It includes sam
 
 ## GitHub Pages
 
-A GitHub Actions workflow validates `app.js` and `scan.js`, then deploys the static site on pushes to `main`. The repository owner must enable Pages once: open **Settings → Pages → Build and deployment → Source**, choose **GitHub Actions**, and save. The connected GitHub integration cannot change this repository setting on the owner's behalf.
+A GitHub Actions workflow validates `app.js`, `scan.js`, and `ocr-utils.js`; GitHub Pages deploys the static site on pushes to `main`. The repository owner must enable Pages once: open **Settings → Pages → Build and deployment → Source**, choose **GitHub Actions**, and save. The connected GitHub integration cannot change this repository setting on the owner's behalf.
 
 Site URL: https://choxknn.github.io/diabetes-screening/
 
