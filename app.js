@@ -135,6 +135,20 @@ function renderShell() {
 }
 async function loadProfile(user) {
   state.user = user;
+  if(!navigator.onLine){
+    const cached=JSON.parse(localStorage.getItem("screencare-profile-cache")||"null");
+    if(cached && cached.id===user.id && cached.is_active){
+      state.profile=cached;
+      state.events=JSON.parse(localStorage.getItem("screencare-events-cache")||"[]");
+      renderShell();
+      await loadPrintPrefs();
+      await setView("dashboard");
+      await updatePendingCount();
+      return;
+    }
+    showAuth("อุปกรณ์นี้ยังไม่มีข้อมูลบัญชีที่บันทึกไว้สำหรับใช้งานออฟไลน์ กรุณาเชื่อมต่ออินเทอร์เน็ตก่อน");
+    return;
+  }
   const { data, error } = await db.from("profiles").select("id,display_name,role,is_active").eq("id",user.id).single();
   if (error || !data) {
     await db.auth.signOut();
@@ -142,6 +156,7 @@ async function loadProfile(user) {
     return;
   }
   state.profile = data;
+  localStorage.setItem("screencare-profile-cache",JSON.stringify(data));
   if (!data.is_active) {
     await db.auth.signOut();
     state.user = null; state.profile = null;
