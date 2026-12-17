@@ -663,11 +663,20 @@ async function renderPrintPage() {
   $("#print-now").onclick=()=>{
     const copies=Math.min(5,Math.max(1,Number($("#print-copies")?.value)||state.printPrefs.copies||1));
     const current=$("#print-paper");
+    const extraPages=[];
     if(current && copies>1){
       const page=current.outerHTML;
-      for(let index=1;index<copies;index++)current.insertAdjacentHTML("afterend",page);
+      for(let index=1;index<copies;index++){
+        const wrapper=document.createElement("div");
+        wrapper.innerHTML=page;
+        const extra=wrapper.firstElementChild;
+        if(extra){current.insertAdjacentElement("afterend",extra);extraPages.push(extra);}
+      }
     }
+    const cleanup=()=>{extraPages.forEach(page=>page.remove());window.removeEventListener("afterprint",cleanup);};
+    window.addEventListener("afterprint",cleanup,{once:true});
     window.print();
+    setTimeout(cleanup,30000);
   };
   $("#back-register").onclick=()=>setView("register");
 }
