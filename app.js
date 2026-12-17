@@ -345,6 +345,7 @@ async function openCamera() {
   backdrop.innerHTML="<div class='modal'><div class='modal-head'><h3>สแกนบัตรประชาชน</h3><button class='icon-btn' id='camera-close'>✕</button></div>"+
     "<div class='video-stage scan-video-stage'><video id='camera-video' autoplay playsinline></video><div class='card-guide'><span>วางบัตรให้เต็มกรอบ</span></div></div>"+
     "<div class='stack' style='margin-top:13px'><div id='ocr-progress' class='notice info'>วางบัตรแนวนอน ให้เลขบัตรอยู่บริเวณด้านบน ภาพต้องชัดและไม่สะท้อนแสง</div>"+
+    "<div class='field'><label>ข้อความ OCR ที่อ่านได้ (ใช้ตรวจเทียบเท่านั้น)</label><textarea id='ocr-raw-preview' rows='3' readonly placeholder='ข้อความที่อ่านได้จะปรากฏที่นี่'></textarea></div>"+
     "<div class='button-row'><button class='btn primary' id='camera-capture'>ถ่ายภาพและอ่านข้อความ</button><button class='btn secondary' id='camera-cancel'>ปิดกล้อง</button></div>"+
     "<div class='small-text'>ระบบอ่านเลข 13 หลักจากบริเวณเลขบัตรโดยเฉพาะ ตรวจเลขตรวจสอบก่อนกรอก ชื่อ-นามสกุลจะไม่ถูกเดาอัตโนมัติ</div></div></div>";
   document.body.appendChild(backdrop);
@@ -360,6 +361,7 @@ async function openCamera() {
     try {
       const {recognizeThaiIdCard}=await import("./ocr-utils.js");
       const result=await recognizeThaiIdCard(video,(message)=>{$("#ocr-progress",backdrop).textContent=message;});
+      $("#ocr-raw-preview",backdrop).value=result.ocrText||"";
       if(result.nationalId){
         field.value=result.nationalId;
         field.classList.add("ocr-valid");
