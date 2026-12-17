@@ -1,5 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { isValidThaiId, recognizeThaiIdCard, detectAndRectifyThaiIdCard } from "./ocr-utils.js";
+import { isValidThaiId, recognizeThaiIdCard, detectAndRectifyThaiIdCard, preloadCardDetector, preloadThaiIdOcr } from "./ocr-utils.js";
 
 const cfg=window.SCREENCARE_CONFIG||{};
 const db=createClient(cfg.supabaseUrl,cfg.supabasePublishableKey,{auth:{persistSession:false,autoRefreshToken:false}});
@@ -25,6 +25,8 @@ let autoScanning=false;
 let stableCardFrames=0;
 let previousCardBox=null;
 let lastAutoScan=0;
+let awaitingCardRemoval=false;
+let cardGoneFrames=0;
 
 function showStatus(message,kind="info"){
  statusEl.className="notice "+(kind==="error"?"warn":kind==="success"?"good":"info");
@@ -42,17 +44,19 @@ function markId(kind){
 async function stopCamera(){
  if(stream){stream.getTracks().forEach(track=>track.stop());stream=null;}
  video.srcObject=null;
- if(autoScanTimer){clearInterval(autoScanTimer);autoScanTimer=null;}
+ if(autoScanTimer){clearTimeout(autoScanTimer);autoScanTimer=null;}
  autoScanning=false;stableCardFrames=0;previousCardBox=null;
 }
 async function startCamera(){
  try{
   if(!navigator.mediaDevices?.getUserMedia)throw new Error("อุปกรณ์นี้ไม่รองรับกล้อง กรุณาเปิดผ่าน HTTPS");
   if(stream&&stream.getTracks().some(track=>track.readyState==="live"))return;
-  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}},audio:false});
+  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"},width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:24,max:30}},audio:false});
   video.srcObject=stream;
   await video.play();
   showStatus("กำลังค้นหาบัตรอัตโนมัติ วางบัตรให้เห็นทั้งใบในภาพ กล้องจะจับกรอบและอ่านให้เอง","success");
+  preloadCardDetector().catch((error)=>console.warn("Card detector preload failed",error));
+  preloadThaiIdOcr().catch((error)=>console.warn("OCR preload failed",error));
   startAutoScan();
  }catch(error){showStatus("เปิดกล้องไม่ได้: "+error.message,"error");}
 }
@@ -103,34 +107,62 @@ function startHeartbeat(){
  },30000);
 }
 function startAutoScan(){
- if(autoScanTimer)clearInterval(autoScanTimer);
- autoScanTimer=setInterval(async()=>{
-  if(autoScanning||!video.videoWidth||Date.now()-lastAutoScan<3500)return;
+ if(autoScanTimer)clearTimeout(autoScanTimer);
+ const tick=async()=>{
+  autoScanTimer=null;
+  if(!stream)return;
+  if(autoScanning){autoScanTimer=setTimeout(tick,250);return;}
   autoScanning=true;
   try{
-   const located=await detectAndRectifyThaiIdCard(video);
-   if(!located.found){stableCardFrames=0;previousCardBox=null;showStatus("กำลังค้นหาขอบบัตร... วางบัตรให้เห็นครบทั้งใบและหลีกเลี่ยงแสงสะท้อน","info");return;}
+   const located=await detectAndRectifyThaiIdCard(video,{rectify:false,maxDimension:640});
+   if(!located.found){
+    stableCardFrames=0;previousCardBox=null;
+    if(awaitingCardRemoval){
+     cardGoneFrames++;
+     if(cardGoneFrames>=3){
+      awaitingCardRemoval=false;cardGoneFrames=0;
+      idField.value="";textField.value="";ocrText="";markId("");
+      showStatus("พร้อมสแกนบัตรใบถัดไป กล้องยังเปิดอยู่","success");
+     }
+    }else{
+     showStatus("กำลังค้นหาบัตร... วางบัตรให้เห็นครบทั้งใบและหลีกเลี่ยงแสงสะท้อน","info");
+    }
+    return;
+   }
+   cardGoneFrames=0;
+   if(awaitingCardRemoval){
+    stableCardFrames=0;previousCardBox=null;
+    showStatus("รับข้อมูลแล้ว นำบัตรใบนี้ออกจากกรอบเพื่อสแกนใบถัดไป","success");
+    return;
+   }
    const xs=located.points.map(p=>p.x),ys=located.points.map(p=>p.y);
    const box={x:Math.min(...xs),y:Math.min(...ys),w:Math.max(...xs)-Math.min(...xs),h:Math.max(...ys)-Math.min(...ys)};
-   const stable=previousCardBox&&Math.abs(box.x-previousCardBox.x)<18&&Math.abs(box.y-previousCardBox.y)<18&&Math.abs(box.w-previousCardBox.w)<24&&Math.abs(box.h-previousCardBox.h)<24;
+   const frameWidth=video.videoWidth||1,frameHeight=video.videoHeight||1;
+   const stable=previousCardBox&&Math.abs(box.x-previousCardBox.x)<frameWidth*.012&&Math.abs(box.y-previousCardBox.y)<frameHeight*.012&&Math.abs(box.w-previousCardBox.w)<frameWidth*.016&&Math.abs(box.h-previousCardBox.h)<frameHeight*.016;
    stableCardFrames=stable?stableCardFrames+1:1;previousCardBox=box;
-   showStatus("พบขอบบัตรแล้ว กำลังจัดภาพให้อยู่ตรง... "+stableCardFrames+"/3","info");
-   if(stableCardFrames>=3){
+   showStatus("พบขอบบัตรแล้ว กำลังล็อกภาพ... "+stableCardFrames+"/2","info");
+   if(stableCardFrames>=2&&Date.now()-lastAutoScan>1300){
     lastAutoScan=Date.now();stableCardFrames=0;
-    await scanCard();
+    await scanCard(located.points);
    }
-  }catch(error){showStatus("กำลังปรับภาพเพื่อค้นหาบัตร: "+(error.message||error),"info");}
-  finally{autoScanning=false;}
- },700);
+  }catch(error){
+   showStatus("กำลังค้นหาบัตร: "+(error.message||error),"info");
+  }finally{
+   autoScanning=false;
+   if(stream)autoScanTimer=setTimeout(tick,350);
+  }
+ };
+ autoScanTimer=setTimeout(tick,100);
 }
 
-async function scanCard(){
+async function scanCard(points=null){
+ if(awaitingCardRemoval){showStatus("นำบัตรใบปัจจุบันออกจากกรอบก่อนสแกนใบถัดไป","info");return;}
  if(!video.videoWidth){showStatus("กล้องยังไม่พร้อม","error");return;}
  captureButton.disabled=true;
  captureButton.textContent="กำลังอ่านข้อความ...";
  markId("");
  try{
-  const result=await recognizeThaiIdCard(video,(message)=>showStatus(message));
+  const result=await recognizeThaiIdCard(video,(message)=>showStatus(message),{points});
   ocrText=result.ocrText||"";
   textField.value=ocrText;
   if(result.nationalId&&isValidThaiId(result.nationalId)){
@@ -167,15 +199,9 @@ async function submit(){
   const {data,error}=await db.functions.invoke("scan-bridge",{body:{action:"submit_persistent",deviceToken,nationalId:id,ocrText}});
   if(error||data?.error)throw new Error(data?.error||error.message);
   markId("valid");
-  showStatus("✓ ส่งข้อมูลกลับเครื่องหลักสำเร็จแล้ว มือถือยังเชื่อมต่ออยู่และพร้อมสแกนใบถัดไป","success");
+  awaitingCardRemoval=true;cardGoneFrames=0;stableCardFrames=0;previousCardBox=null;
+  showStatus("✓ ส่งข้อมูลกลับเครื่องหลักสำเร็จแล้ว นำบัตรออกจากกรอบเพื่อสแกนใบถัดไป","success");
   if(clearResultTimer)clearTimeout(clearResultTimer);
-  clearResultTimer=setTimeout(()=>{
-   idField.value="";
-   textField.value="";
-   ocrText="";
-   markId("");
-   showStatus("พร้อมสแกนบัตรใบถัดไป กล้องยังเปิดอยู่","success");
-  },2800);
  }catch(error){
   if(/รีเซ็ต|ยกเลิกการเชื่อมต่อ|จับคู่ใหม่/.test(error.message||"")){
    clearLocalPairing(error.message);
