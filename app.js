@@ -438,7 +438,6 @@ async function openCamera() {
     }catch(error){$("#ocr-progress",backdrop).textContent="กำลังค้นหาบัตร: "+error.message;}
   },650);
 }
-}
 async function openRemoteScan(eventId) {
   if(!navigator.onLine){toast("ต้องออนไลน์เพื่อเชื่อมต่อมือถือสแกน","error");return;}
   if(!eventId){toast("กรุณาเลือกรอบออกหน่วยก่อน","error");return;}
