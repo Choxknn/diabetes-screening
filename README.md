@@ -22,7 +22,8 @@ The repository contains the first connected application release. It includes sam
 4. In **Authentication → URL Configuration**, add these URLs to Site URL / Redirect URLs:
    - `https://choxknn.github.io/diabetes-screening/`
    - `http://localhost:4173/` (local preview only; optional)
-5. Sign in to ScreenCare. New accounts are inactive by default until an owner activates them and assigns a role.
+5. In Supabase Authentication settings, turn off public sign-ups (staff accounts should be created by the system owner from Authentication → Users).
+6. Sign in to ScreenCare. New profiles are inactive by default until an owner activates them and assigns a role.
 
 ## GitHub Pages
 
