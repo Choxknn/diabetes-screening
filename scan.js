@@ -45,7 +45,7 @@ async function stopCamera(){
  if(stream){stream.getTracks().forEach(track=>track.stop());stream=null;}
  video.srcObject=null;
  if(autoScanTimer){clearTimeout(autoScanTimer);autoScanTimer=null;}
- autoScanning=false;stableCardFrames=0;previousCardBox=null;
+ autoScanning=false;stableCardFrames=0;previousCardBox=null;awaitingCardRemoval=false;cardGoneFrames=0;
 }
 async function startCamera(){
  try{
@@ -173,9 +173,9 @@ async function scanCard(points=null){
    await submit();
    clearResultTimer=setTimeout(()=>markId(""),3000);
   }else if(result.suggestion&&isValidThaiId(result.suggestion)){
-   idField.value=result.suggestion;
+   idField.value="";
    markId("review");
-   showStatus("พบเลขที่อาจเป็นเลขบัตร แต่ยังไม่ชัดพอ กรุณาตรวจทุกหลักก่อนส่ง","error");
+   showStatus("อ่านได้เลขที่อาจเป็นไปได้ แต่ยังไม่ยืนยัน จึงยังไม่เติมหรือส่งข้อมูล กรุณาสแกนซ้ำหรือกรอกเลขจากบัตรจริง","error");
    if(clearResultTimer)clearTimeout(clearResultTimer);
    clearResultTimer=setTimeout(()=>markId(""),4000);
   }else{
