@@ -930,13 +930,13 @@ async function renderPatients() {
   draw();
   $("#patient-search").oninput=(event)=>{
     const query=event.target.value;
+    const requestId=++searchRequest;
     draw(query);
     if(searchTimer)clearTimeout(searchTimer);
     searchMatch=null;
     const digits=query.replace(/\D/g,"");
     const exactId=/^[\d\s-]+$/.test(query.trim())&&digits.length===13;
     if(!exactId){feedback.textContent="ค้นหาจากชื่อ นามสกุล หรือพิมพ์เลขบัตรให้ครบ 13 หลัก";return;}
-    const requestId=++searchRequest;
     feedback.textContent="กำลังค้นหาจากเลขบัตรประชาชน 13 หลัก...";
     searchTimer=setTimeout(async()=>{
       try{
