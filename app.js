@@ -426,66 +426,112 @@ async function openCamera() {
   if (!navigator.mediaDevices?.getUserMedia) {toast("อุปกรณ์หรือเบราว์เซอร์นี้ไม่รองรับกล้อง กรุณาใช้ HTTPS","error");return;}
   let stream;
   try {
-    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}},audio:false});
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"},width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:24,max:30}},audio:false});
   } catch (error) {toast("เปิดกล้องไม่ได้: "+error.message,"error");return;}
   const backdrop=document.createElement("div");
   backdrop.className="modal-backdrop";
   backdrop.innerHTML="<div class='modal'><div class='modal-head'><h3>สแกนบัตรประชาชน</h3><button class='icon-btn' id='camera-close'>✕</button></div>"+
     "<div class='video-stage scan-video-stage'><video id='camera-video' autoplay playsinline></video><canvas id='camera-card-overlay' class='card-detect-overlay'></canvas><div class='card-guide'><span id='card-guide-label'>กำลังค้นหาบัตร...</span></div></div>"+
-    "<div class='stack' style='margin-top:13px'><div id='ocr-progress' class='notice info'>กำลังค้นหาขอบบัตรอัตโนมัติ วางบัตรให้เห็นครบทั้งใบ ระบบจะจัดกรอบและอ่านเลขให้เอง</div>"+
-    "<div class='field'><label>ข้อความ OCR ที่อ่านได้ (ใช้ตรวจเทียบเท่านั้น)</label><textarea id='ocr-raw-preview' rows='3' readonly placeholder='ข้อความที่อ่านได้จะปรากฏที่นี่'></textarea></div>"+
+    "<div class='stack' style='margin-top:13px'><div id='ocr-progress' class='notice info'>กำลังเตรียมระบบสแกน วางบัตรให้เห็นครบทั้งใบ ระบบจะจับกรอบและอ่านเลขให้อัตโนมัติ</div>"+
+    "<div class='field'><label>ข้อความ OCR ที่อ่านได้ (ใช้ตรวจเทียบเท่านั้น)</label><textarea id='ocr-raw-preview' rows='3' readonly placeholder='เลขที่อ่านได้จะปรากฏที่นี่'></textarea></div>"+
     "<div class='button-row'><button class='btn primary' id='camera-capture'>ลองอ่านอีกครั้ง</button><button class='btn secondary' id='camera-cancel'>ปิดกล้อง</button></div>"+
-    "<div class='small-text'>ระบบอ่านเลข 13 หลักจากบริเวณเลขบัตรโดยเฉพาะ ตรวจเลขตรวจสอบก่อนกรอก ชื่อ-นามสกุลจะไม่ถูกเดาอัตโนมัติ</div></div></div>";
+    "<div class='small-text'>ระบบอ่านเลข 13 หลัก ตรวจเลขตรวจสอบก่อนกรอก และไม่เดาชื่อ-นามสกุลอัตโนมัติ</div></div></div>";
   document.body.appendChild(backdrop);
-  const video=$("#camera-video",backdrop); video.srcObject=stream;
+  const ocrUtils=await import("./ocr-utils.js");
+  ocrUtils.preloadCardDetector().catch((error)=>console.warn("Card detector preload failed",error));
+  ocrUtils.preloadThaiIdOcr().catch((error)=>console.warn("OCR preload failed",error));
+  const video=$("#camera-video",backdrop);video.srcObject=stream;
+  try{await video.play();}catch(error){stream.getTracks().forEach((track)=>track.stop());backdrop.remove();toast("เริ่มกล้องไม่สำเร็จ: "+error.message,"error");return;}
   const overlay=$("#camera-card-overlay",backdrop);
   const overlayContext=overlay.getContext("2d");
   let autoScanTimer=null,autoBusy=false,stableFrames=0,previousBox=null,lastScan=0,closed=false;
-  const close=()=>{closed=true;if(autoScanTimer)clearInterval(autoScanTimer);stream.getTracks().forEach((track)=>track.stop());backdrop.remove();};
-  $("#camera-close",backdrop).onclick=close; $("#camera-cancel",backdrop).onclick=close;
-  const runOcr=async()=>{
+  let awaitingCardRemoval=false,cardGoneFrames=0;
+  const close=()=>{closed=true;if(autoScanTimer)clearTimeout(autoScanTimer);stream.getTracks().forEach((track)=>track.stop());backdrop.remove();};
+  $("#camera-close",backdrop).onclick=close;
+  $("#camera-cancel",backdrop).onclick=close;
+  const runOcr=async(points=null)=>{
     const button=$("#camera-capture",backdrop);
-    if(autoBusy||!video.videoWidth)return;
-    autoBusy=true;button.disabled=true;button.textContent="กำลังอ่าน...";
+    if(closed||autoBusy||!video.videoWidth)return;
+    if(awaitingCardRemoval){$("#ocr-progress",backdrop).textContent="อ่านบัตรใบนี้แล้ว กรุณานำบัตรออกจากกรอบก่อนสแกนใบถัดไป";return;}
+    autoBusy=true;button.disabled=true;button.textContent="กำลังอ่านเลข...";
     try{
-      const {recognizeThaiIdCard}=await import("./ocr-utils.js");
-      const result=await recognizeThaiIdCard(video,(message)=>{$("#ocr-progress",backdrop).textContent=message;});
+      const result=await ocrUtils.recognizeThaiIdCard(video,(message)=>{$("#ocr-progress",backdrop).textContent=message;},{points});
       $("#ocr-raw-preview",backdrop).value=result.ocrText||"";
       const field=$("#reg-national-id");
       if(result.nationalId){
         field.value=result.nationalId;field.classList.remove("ocr-review");field.classList.add("ocr-valid");
         $("#ocr-progress",backdrop).className="notice good";
-        $("#ocr-progress",backdrop).textContent="✓ อ่านเลข 13 หลักและผ่านเลขตรวจสอบแล้ว ข้อมูลถูกเติมในแบบฟอร์ม";
+        $("#ocr-progress",backdrop).textContent="✓ อ่านเลข 13 หลักและผ่านการตรวจสอบแล้ว ข้อมูลถูกเติมในแบบฟอร์ม นำบัตรออกเพื่อสแกนใบถัดไป";
+        $("#card-guide-label",backdrop).textContent="อ่านสำเร็จ ✓";
+        awaitingCardRemoval=true;cardGoneFrames=0;stableFrames=0;previousBox=null;
         toast("อ่านเลขบัตรและเติมข้อมูลแล้ว","success");
         setTimeout(()=>field.classList.remove("ocr-valid"),3500);
+      }else if(result.suggestion){
+        field.value=result.suggestion;field.classList.remove("ocr-valid");field.classList.add("ocr-review");
+        $("#ocr-progress",backdrop).className="notice warn";
+        $("#ocr-progress",backdrop).textContent="พบเลขที่อาจเป็นเลขบัตร แต่ยังไม่มั่นใจพอ กรุณาตรวจทุกหลักก่อนลงทะเบียน ระบบจะลองอ่านซ้ำ";
       }else{
         $("#ocr-progress",backdrop).className="notice warn";
-        $("#ocr-progress",backdrop).textContent="ยังอ่านเลขได้ไม่มั่นใจหรือเลขตรวจสอบไม่ผ่าน กรุณาขยับบัตรให้ชัด ระบบจะลองใหม่";
+        $("#ocr-progress",backdrop).textContent="ยังอ่านเลขได้ไม่ชัดหรือเลขตรวจสอบไม่ผ่าน กรุณาจัดบัตรให้ชัด ระบบจะลองใหม่อัตโนมัติ";
       }
     }catch(error){
       $("#ocr-progress",backdrop).className="notice warn";
       $("#ocr-progress",backdrop).textContent="อ่านบัตรไม่สำเร็จ: "+error.message;
-    }finally{autoBusy=false;button.disabled=false;button.textContent="ลองอ่านอีกครั้ง";}
+    }finally{
+      autoBusy=false;button.disabled=false;button.textContent="ลองอ่านอีกครั้ง";
+    }
   };
-  $("#camera-capture",backdrop).onclick=runOcr;
-  video.addEventListener("loadedmetadata",()=>{overlay.width=video.videoWidth;overlay.height=video.videoHeight;});
-  const {detectAndRectifyThaiIdCard}=await import("./ocr-utils.js");
-  autoScanTimer=setInterval(async()=>{
-    if(closed||autoBusy||!video.videoWidth||Date.now()-lastScan<4000)return;
+  $("#camera-capture",backdrop).onclick=()=>runOcr();
+  const tick=async()=>{
+    autoScanTimer=null;
+    if(closed)return;
+    if(autoBusy){autoScanTimer=setTimeout(tick,180);return;}
     try{
-      const located=await detectAndRectifyThaiIdCard(video);
-      overlay.width=video.videoWidth;overlay.height=video.videoHeight;overlayContext.clearRect(0,0,overlay.width,overlay.height);
-      if(!located.found){stableFrames=0;previousBox=null;$("#card-guide-label",backdrop).textContent="กำลังค้นหาบัตร...";return;}
-      const xs=located.points.map(p=>p.x),ys=located.points.map(p=>p.y);
-      const box={x:Math.min(...xs),y:Math.min(...ys),w:Math.max(...xs)-Math.min(...xs),h:Math.max(...ys)-Math.min(...ys)};
-      const stable=previousBox&&Math.abs(box.x-previousBox.x)<18&&Math.abs(box.y-previousBox.y)<18&&Math.abs(box.w-previousBox.w)<24&&Math.abs(box.h-previousBox.h)<24;
-      stableFrames=stable?stableFrames+1:1;previousBox=box;
+      const located=await ocrUtils.detectAndRectifyThaiIdCard(video,{rectify:false,maxDimension:640});
+      if(overlay.width!==video.videoWidth)overlay.width=video.videoWidth;
+      if(overlay.height!==video.videoHeight)overlay.height=video.videoHeight;
+      overlayContext.clearRect(0,0,overlay.width,overlay.height);
+      if(!located.found){
+        stableFrames=0;previousBox=null;
+        if(awaitingCardRemoval){
+          cardGoneFrames++;
+          if(cardGoneFrames>=3){
+            awaitingCardRemoval=false;cardGoneFrames=0;
+            $("#card-guide-label",backdrop).textContent="พร้อมสแกนบัตรใบถัดไป";
+            $("#ocr-progress",backdrop).className="notice info";
+            $("#ocr-progress",backdrop).textContent="พร้อมสแกนบัตรใบถัดไป วางบัตรให้เห็นครบทั้งใบ";
+          }
+        }else{
+          $("#card-guide-label",backdrop).textContent="กำลังค้นหาบัตร...";
+        }
+        return;
+      }
+      cardGoneFrames=0;
       overlayContext.strokeStyle="#20d58a";overlayContext.lineWidth=Math.max(4,overlay.width/300);overlayContext.beginPath();
-      located.points.forEach((p,i)=>i?overlayContext.lineTo(p.x,p.y):overlayContext.moveTo(p.x,p.y));overlayContext.closePath();overlayContext.stroke();
-      $("#card-guide-label",backdrop).textContent="พบบัตรแล้ว "+stableFrames+"/3";
-      if(stableFrames>=3){stableFrames=0;lastScan=Date.now();await runOcr();}
-    }catch(error){$("#ocr-progress",backdrop).textContent="กำลังค้นหาบัตร: "+error.message;}
-  },650);
+      located.points.forEach((point,index)=>index?overlayContext.lineTo(point.x,point.y):overlayContext.moveTo(point.x,point.y));
+      overlayContext.closePath();overlayContext.stroke();
+      if(awaitingCardRemoval){
+        stableFrames=0;previousBox=null;
+        $("#card-guide-label",backdrop).textContent="อ่านสำเร็จ ✓ นำบัตรออก";
+        return;
+      }
+      const xs=located.points.map((point)=>point.x),ys=located.points.map((point)=>point.y);
+      const box={x:Math.min(...xs),y:Math.min(...ys),w:Math.max(...xs)-Math.min(...xs),h:Math.max(...ys)-Math.min(...ys)};
+      const frameWidth=video.videoWidth||1,frameHeight=video.videoHeight||1;
+      const stable=previousBox&&Math.abs(box.x-previousBox.x)<frameWidth*.012&&Math.abs(box.y-previousBox.y)<frameHeight*.012&&Math.abs(box.w-previousBox.w)<frameWidth*.016&&Math.abs(box.h-previousBox.h)<frameHeight*.016;
+      stableFrames=stable?stableFrames+1:1;previousBox=box;
+      $("#card-guide-label",backdrop).textContent="พบบัตรแล้ว "+stableFrames+"/2";
+      if(stableFrames>=2&&Date.now()-lastScan>1200){
+        stableFrames=0;lastScan=Date.now();
+        await runOcr(located.points);
+      }
+    }catch(error){
+      $("#ocr-progress",backdrop).textContent="กำลังค้นหาบัตร: "+error.message;
+    }finally{
+      if(!closed&&!autoScanTimer)autoScanTimer=setTimeout(tick,350);
+    }
+  };
+  autoScanTimer=setTimeout(tick,100);
 }
 async function openRemoteScan(eventId) {
   if(!navigator.onLine){toast("ต้องออนไลน์เพื่อเชื่อมต่อมือถือสแกน","error");return;}
