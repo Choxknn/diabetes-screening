@@ -16,7 +16,7 @@ const state = {
   user: null, profile: null, view: "dashboard", events: [], patients: [],
   printPrefs: {
     personal_fields: ["first_name","last_name","national_id","date_of_birth","age","sex","phone","address"],
-    include_latest_screening: false, leave_current_values_blank: true, copies: 1
+    include_latest_screening: false, leave_current_values_blank: true, auto_print_after_registration: true, copies: 1
   },
   currentPrint: null, currentTemplate: null, selectedPrintTemplate: "", selectedElementId: null,
   templateElements: [], templateBackgroundUrl: null, templateBackgroundType: null,
@@ -488,6 +488,7 @@ async function submitRegistration(event) {
     state.currentPrint={patient,registration,event:state.events.find((item)=>item.id===values.event_id),queued};
     await renderPrintPage();
     toast(queued?"บันทึกในเครื่องแล้ว รอซิงก์เมื่อออนไลน์":"ลงทะเบียนสำเร็จ","success");
+    if(state.printPrefs.auto_print_after_registration)setTimeout(()=>window.print(),450);
   } catch(error) {
     toast("ลงทะเบียนไม่สำเร็จ: "+(error.message||"กรุณาลองใหม่"),"error");
     submit.disabled=false;submit.textContent="บันทึกและไปหน้าพิมพ์ →";
@@ -634,6 +635,7 @@ async function renderPrintPage() {
         (chosenTemplate?"<div class='notice'>กำลังใช้แบบฟอร์ม: "+esc(chosenTemplate.name)+" · จัดตำแหน่งตามแม่แบบที่บันทึกไว้</div>":"")+
         fieldChecks+
         "<div class='divider'></div>"+
+        "<label class='checkbox-row'><input id='auto-print' type='checkbox' "+(state.printPrefs.auto_print_after_registration?"checked":"")+"> เปิดหน้าต่างพิมพ์อัตโนมัติหลังลงทะเบียน</label>"+
         "<label class='checkbox-row'><input id='include-history' type='checkbox' "+(state.printPrefs.include_latest_screening?"checked":"")+"> แสดงผลตรวจครั้งล่าสุดเพื่อเปรียบเทียบ</label>"+
         "<label class='checkbox-row'><input id='blank-current' type='checkbox' "+(state.printPrefs.leave_current_values_blank?"checked":"")+"> เว้นช่องผลตรวจปีปัจจุบันว่างไว้สำหรับเขียน</label>"+
         "<div class='field'><label>จำนวนชุด</label><input id='print-copies' type='number' min='1' max='5' value='"+(state.printPrefs.copies||1)+"'></div>"+
@@ -649,6 +651,7 @@ async function renderPrintPage() {
     state.printPrefs.personal_fields=input.checked?[...state.printPrefs.personal_fields,key]:state.printPrefs.personal_fields.filter((item)=>item!==key);
     renderPrintPage();
   });
+  $("#auto-print").onchange=()=>{state.printPrefs.auto_print_after_registration=$("#auto-print").checked;};
   $("#include-history").onchange=()=>{state.printPrefs.include_latest_screening=$("#include-history").checked;renderPrintPage();};
   $("#blank-current").onchange=()=>{state.printPrefs.leave_current_values_blank=$("#blank-current").checked;renderPrintPage();};
   $("#print-template").onchange=()=>{state.selectedPrintTemplate=$("#print-template").value;renderPrintPage();};
