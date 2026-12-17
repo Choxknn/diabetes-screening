@@ -1,22 +1,38 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { isValidThaiId, recognizeThaiIdCard } from "./ocr-utils.js";
+
 const cfg=window.SCREENCARE_CONFIG||{};
 const db=createClient(cfg.supabaseUrl,cfg.supabasePublishableKey,{auth:{persistSession:false,autoRefreshToken:false}});
-const token=decodeURIComponent((location.hash.match(/token=([^&]+)/)||[])[1]||"");
+const storageKey="screencare-paired-scanner-token";
+const hash=location.hash.replace(/^#/,"");
+const pairToken=(hash.match(/(?:^|&)pair=([^&]+)/)||[])[1]||"";
+const legacyToken=(hash.match(/(?:^|&)token=([^&]+)/)||[])[1]||"";
 const statusEl=document.querySelector("#scan-status");
+const pairStatus=document.querySelector("#scan-pair-status");
 const workspace=document.querySelector("#scan-workspace");
 const video=document.querySelector("#scan-video");
+const idField=document.querySelector("#scan-id");
+const textField=document.querySelector("#scan-ocr-text");
+const captureButton=document.querySelector("#scan-capture");
+const sendButton=document.querySelector("#scan-submit");
 let stream=null;
+let deviceToken=localStorage.getItem(storageKey)||"";
 let ocrText="";
-const thaiDigits={"๐":"0","๑":"1","๒":"2","๓":"3","๔":"4","๕":"5","๖":"6","๗":"7","๘":"8","๙":"9"};
-function toWestern(text){return String(text||"").replace(/[๐-๙]/g,d=>thaiDigits[d]||d);}
-function validId(id){
- if(!/^\\d{13}$/.test(id))return false;
- const sum=id.slice(0,12).split("").reduce((total,digit,index)=>total+Number(digit)*(13-index),0);
- return (11-(sum%11))%10===Number(id[12]);
-}
+let heartbeatTimer=null;
+let clearResultTimer=null;
+
 function showStatus(message,kind="info"){
  statusEl.className="notice "+(kind==="error"?"warn":kind==="success"?"good":"info");
  statusEl.textContent=message;
+}
+function showPairStatus(message,kind="info"){
+ pairStatus.className="notice "+(kind==="error"?"warn":kind==="success"?"good":"info");
+ pairStatus.textContent=message;
+}
+function markId(kind){
+ idField.classList.remove("ocr-valid","ocr-review");
+ if(kind==="valid")idField.classList.add("ocr-valid");
+ if(kind==="review")idField.classList.add("ocr-review");
 }
 async function stopCamera(){
  if(stream){stream.getTracks().forEach(track=>track.stop());stream=null;}
@@ -24,63 +40,127 @@ async function stopCamera(){
 }
 async function startCamera(){
  try{
-  if(!navigator.mediaDevices?.getUserMedia)throw new Error("อุปกรณ์นี้ไม่รองรับกล้อง กรุณาใช้ HTTPS");
+  if(!navigator.mediaDevices?.getUserMedia)throw new Error("อุปกรณ์นี้ไม่รองรับกล้อง กรุณาเปิดผ่าน HTTPS");
+  if(stream&&stream.getTracks().some(track=>track.readyState==="live"))return;
   stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}},audio:false});
   video.srcObject=stream;
+  await video.play();
+  showStatus("กล้องพร้อมแล้ว วางบัตรแนวนอนในกรอบ แล้วกดถ่ายภาพเพื่ออ่านข้อความ","success");
  }catch(error){showStatus("เปิดกล้องไม่ได้: "+error.message,"error");}
 }
-async function scanCard(){
- const button=document.querySelector("#scan-capture");
- if(!video.videoWidth){showStatus("กล้องยังไม่พร้อม","error");return;}
- button.disabled=true;
+function enableScanner(){
+ workspace.classList.remove("hide");
+ showPairStatus("✓ มือถือเครื่องนี้จับคู่กับเครื่องหลักแล้ว ใช้งานได้ต่อเนื่องจนกว่าเครื่องหลักจะกดรีเซ็ตเปลี่ยนมือถือ","success");
+ showStatus("พร้อมใช้งาน เปิดกล้องครั้งแรก แล้วใช้มือถือเครื่องนี้สแกนบัตรใบต่อไปได้เรื่อย ๆ","success");
+ startHeartbeat();
+}
+async function pairScanner(){
  try{
-  const canvas=document.createElement("canvas");
-  canvas.width=video.videoWidth;canvas.height=video.videoHeight;
-  canvas.getContext("2d").drawImage(video,0,0);
-  const image=canvas.toDataURL("image/jpeg",.9);
-  showStatus("กำลังอ่านข้อความภาษาไทยภายในอุปกรณ์...");
-  const Tesseract=await import("https://esm.sh/tesseract.js@5.1.1");
-  const worker=await Tesseract.createWorker("tha+eng",1,{logger:(info)=>{
-   if(info.status==="recognizing text")showStatus("กำลังอ่านข้อความ "+Math.round((info.progress||0)*100)+"%");
-  }});
-  const result=await worker.recognize(image);
-  await worker.terminate();
-  ocrText=toWestern(result.data.text||"");
-  document.querySelector("#scan-ocr-text").value=ocrText;
-  const candidates=ocrText.replace(/\\D/g,"").match(/\\d{13}/g)||[];
-  const found=candidates.find(validId);
-  if(found){
-   document.querySelector("#scan-id").value=found;
-   showStatus("อ่านเลขบัตรได้แล้ว กรุณาตรวจสอบความถูกต้องก่อนส่ง","success");
-  }else{
-   showStatus("อ่านข้อความแล้วแต่ไม่พบเลขบัตรที่ถูกต้อง กรุณากรอกเลข 13 หลักด้วยตนเอง","error");
+  showPairStatus("กำลังจับคู่มือถือกับเครื่องหลัก...");
+  const {data,error}=await db.functions.invoke("scan-bridge",{body:{action:"pair",token:decodeURIComponent(pairToken),deviceName:"ScreenCare Mobile"}});
+  if(error||data?.error)throw new Error(data?.error||error.message);
+  deviceToken=data.deviceToken;
+  localStorage.setItem(storageKey,deviceToken);
+  history.replaceState(null,"",location.pathname+location.search);
+  enableScanner();
+ }catch(error){
+  showPairStatus(error.message||"จับคู่มือถือไม่สำเร็จ กรุณาสร้าง QR ใหม่จากเครื่องหลัก","error");
+ }
+}
+function clearLocalPairing(message){
+ localStorage.removeItem(storageKey);
+ deviceToken="";
+ stopCamera();
+ workspace.classList.add("hide");
+ if(heartbeatTimer){clearInterval(heartbeatTimer);heartbeatTimer=null;}
+ showPairStatus(message||"มือถือถูกรีเซ็ตจากเครื่องหลักแล้ว กรุณาสแกน QR ใหม่เพื่อจับคู่","error");
+}
+function startHeartbeat(){
+ if(heartbeatTimer)clearInterval(heartbeatTimer);
+ heartbeatTimer=setInterval(async()=>{
+  if(!deviceToken)return;
+  try{
+   const {data,error}=await db.functions.invoke("scan-bridge",{body:{action:"heartbeat",deviceToken}});
+   if(error||data?.active!==true)throw new Error(data?.error||error?.message||"การเชื่อมต่อถูกรีเซ็ต");
+  }catch(error){
+   clearLocalPairing(error.message||"มือถือถูกรีเซ็ตจากเครื่องหลักแล้ว กรุณาจับคู่ใหม่");
   }
- }catch(error){showStatus("OCR ไม่สำเร็จ: "+error.message,"error");}
- finally{button.disabled=false;}
+ },30000);
+}
+async function scanCard(){
+ if(!video.videoWidth){showStatus("กล้องยังไม่พร้อม","error");return;}
+ captureButton.disabled=true;
+ captureButton.textContent="กำลังอ่านข้อความ...";
+ markId("");
+ try{
+  const result=await recognizeThaiIdCard(video,(message)=>showStatus(message));
+  ocrText=result.ocrText||"";
+  textField.value=ocrText;
+  if(result.nationalId&&isValidThaiId(result.nationalId)){
+   idField.value=result.nationalId;
+   markId("valid");
+   showStatus("✓ อ่านเลขบัตรได้ชัดเจนและผ่านการตรวจสอบเลข 13 หลักแล้ว กรุณาเทียบกับบัตรจริง","success");
+   if(clearResultTimer)clearTimeout(clearResultTimer);
+   clearResultTimer=setTimeout(()=>markId(""),3000);
+  }else if(result.suggestion&&isValidThaiId(result.suggestion)){
+   idField.value=result.suggestion;
+   markId("review");
+   showStatus("พบเลขที่อาจเป็นเลขบัตร แต่ยังไม่ชัดพอ กรุณาตรวจทุกหลักก่อนส่ง","error");
+   if(clearResultTimer)clearTimeout(clearResultTimer);
+   clearResultTimer=setTimeout(()=>markId(""),4000);
+  }else{
+   showStatus("ยังอ่านเลขบัตรได้ไม่ชัดหรือเลขตรวจสอบไม่ผ่าน จึงไม่กรอกอัตโนมัติ กรุณาจัดบัตรในกรอบ ถ่ายใหม่ หรือกรอกเอง","error");
+  }
+ }catch(error){
+  showStatus("OCR ไม่สำเร็จ: "+error.message,"error");
+ }finally{
+  captureButton.disabled=false;
+  captureButton.textContent="ถ่ายภาพและอ่านข้อความ";
+ }
 }
 async function submit(){
- const id=document.querySelector("#scan-id").value.replace(/\\D/g,"");
- ocrText=document.querySelector("#scan-ocr-text").value;
- if(!validId(id)){showStatus("เลขบัตรไม่ถูกต้อง กรุณาตรวจสอบอีกครั้ง","error");return;}
- const button=document.querySelector("#scan-submit");
- button.disabled=true;button.textContent="กำลังส่งข้อมูล...";
+ const id=idField.value.replace(/\D/g,"");
+ ocrText=textField.value;
+ if(!deviceToken){clearLocalPairing("ไม่พบการจับคู่มือถือ กรุณาสแกน QR จากเครื่องหลักอีกครั้ง");return;}
+ if(!isValidThaiId(id)){markId("review");showStatus("เลขบัตรไม่ผ่านการตรวจสอบ กรุณาตรวจตัวเลข 13 หลักก่อนส่ง","error");return;}
+ sendButton.disabled=true;
+ sendButton.textContent="กำลังส่งข้อมูล...";
  try{
-  const {data,error}=await db.functions.invoke("scan-bridge",{body:{action:"submit",token,nationalId:id,ocrText}});
+  const {data,error}=await db.functions.invoke("scan-bridge",{body:{action:"submit_persistent",deviceToken,nationalId:id,ocrText}});
   if(error||data?.error)throw new Error(data?.error||error.message);
-  await stopCamera();
-  workspace.classList.add("hide");
-  document.querySelector("#scan-complete").classList.remove("hide");
-  showStatus("ส่งข้อมูลกลับเครื่องหลักเรียบร้อยแล้ว","success");
- }catch(error){showStatus(error.message||"ส่งข้อมูลไม่สำเร็จ","error");button.disabled=false;button.textContent="ส่งข้อมูลกลับเครื่องหลัก";}
-}
-if(!token){
- showStatus("ไม่พบรหัสคำขอสแกน กรุณาสแกน QR Code ใหม่จากเครื่องหลัก","error");
-}else{
- showStatus("คำขอสแกนพร้อมใช้งาน กล้องจะเปิดเมื่อกดเริ่มสแกน","success");
- workspace.classList.remove("hide");
+  markId("valid");
+  showStatus("✓ ส่งข้อมูลกลับเครื่องหลักสำเร็จแล้ว มือถือยังเชื่อมต่ออยู่และพร้อมสแกนใบถัดไป","success");
+  if(clearResultTimer)clearTimeout(clearResultTimer);
+  clearResultTimer=setTimeout(()=>{
+   idField.value="";
+   textField.value="";
+   ocrText="";
+   markId("");
+   showStatus("พร้อมสแกนบัตรใบถัดไป กล้องยังเปิดอยู่","success");
+  },2800);
+ }catch(error){
+  if(/รีเซ็ต|ยกเลิกการเชื่อมต่อ|จับคู่ใหม่/.test(error.message||"")){
+   clearLocalPairing(error.message);
+  }else{
+   showStatus(error.message||"ส่งข้อมูลไม่สำเร็จ กรุณาลองอีกครั้ง","error");
+  }
+ }finally{
+  sendButton.disabled=false;
+  sendButton.textContent="ส่งข้อมูลกลับเครื่องหลัก";
+ }
 }
 document.querySelector("#scan-camera-on").addEventListener("click",startCamera);
-document.querySelector("#scan-capture").addEventListener("click",scanCard);
-document.querySelector("#scan-camera-off").addEventListener("click",stopCamera);
-document.querySelector("#scan-submit").addEventListener("click",submit);
-window.addEventListener("pagehide",stopCamera);
+captureButton.addEventListener("click",scanCard);
+document.querySelector("#scan-camera-off").addEventListener("click",async()=>{await stopCamera();showStatus("ปิดกล้องชั่วคราวแล้ว การจับคู่มือถือยังอยู่ สามารถเปิดกล้องใหม่ได้ทุกเมื่อ","info");});
+sendButton.addEventListener("click",submit);
+window.addEventListener("pagehide",()=>{stopCamera();if(heartbeatTimer)clearInterval(heartbeatTimer);if(clearResultTimer)clearTimeout(clearResultTimer);});
+
+if(pairToken){
+ pairScanner();
+}else if(deviceToken){
+ enableScanner();
+}else if(legacyToken){
+ showPairStatus("QR รูปแบบเก่าหมดอายุแล้ว กรุณากดเชื่อมต่อมือถืออีกครั้งจากเครื่องหลัก","error");
+}else{
+ showPairStatus("ยังไม่ได้จับคู่มือถือ เปิดหน้าลงทะเบียนบนเครื่องหลักแล้วเลือกสแกนด้วยมือถืออีกเครื่องเพื่อสร้าง QR","info");
+}
