@@ -1,4 +1,4 @@
-const CACHE_NAME = "screencare-shell-v12";
+const CACHE_NAME = "screencare-shell-v13";
 const SHELL = [
   "./",
   "./index.html",
@@ -48,7 +48,7 @@ self.addEventListener("fetch", (event) => {
 
   // Cache browser libraries after first successful load so an already-installed app
   // can reopen offline. Clinical records are never cached by this service worker.
-  if (url.hostname === "esm.sh" || url.hostname === "cdn.jsdelivr.net" || url.hostname === "cdnjs.cloudflare.com") {
+  if (url.hostname === "esm.sh" || url.hostname === "cdn.jsdelivr.net" || url.hostname === "cdnjs.cloudflare.com" || url.hostname === "docs.opencv.org" || url.hostname === "tessdata.projectnaptha.com") {
     event.respondWith(
       caches.open(CACHE_NAME).then(async (cache) => {
         const cached = await cache.match(request);
