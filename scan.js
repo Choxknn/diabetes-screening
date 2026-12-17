@@ -81,9 +81,16 @@ function startHeartbeat(){
   if(!deviceToken)return;
   try{
    const {data,error}=await db.functions.invoke("scan-bridge",{body:{action:"heartbeat",deviceToken}});
-   if(error||data?.active!==true)throw new Error(data?.error||error?.message||"การเชื่อมต่อถูกรีเซ็ต");
+   if(data?.active===true)return;
+   const statusCode=error?.context?.status;
+   const message=data?.error||error?.message||"";
+   if(statusCode===401||/ถูกรีเซ็ต|ยกเลิกการเชื่อมต่อ|จับคู่ใหม่/.test(message)){
+    clearLocalPairing(message||"มือถือถูกรีเซ็ตจากเครื่องหลักแล้ว กรุณาจับคู่ใหม่");
+   }else{
+    showStatus("ขาดการเชื่อมต่อชั่วคราว การจับคู่ยังถูกเก็บไว้ ลองเชื่อมต่ออินเทอร์เน็ตอีกครั้ง","error");
+   }
   }catch(error){
-   clearLocalPairing(error.message||"มือถือถูกรีเซ็ตจากเครื่องหลักแล้ว กรุณาจับคู่ใหม่");
+   showStatus("ขาดการเชื่อมต่อชั่วคราว การจับคู่ยังถูกเก็บไว้","error");
   }
  },30000);
 }
