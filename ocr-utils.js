@@ -130,6 +130,7 @@ export async function detectAndRectifyThaiIdCard(source) {
     kernel.delete();
     cv.findContours(edges, contours, hierarchy, cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE);
     let bestArea = 0;
+    const frameArea = width * height;
     for (let i = 0; i < contours.size(); i++) {
       const contour = contours.get(i);
       const perimeter = cv.arcLength(contour, true);
@@ -139,7 +140,6 @@ export async function detectAndRectifyThaiIdCard(source) {
         const rect = cv.boundingRect(approx);
         const ratio = rect.width > rect.height ? rect.width / rect.height : rect.height / rect.width;
         const area = cv.contourArea(approx);
-        const frameArea = width * height;
         if (ratio > 1.35 && ratio < 1.90 && area > frameArea * 0.055 && area > bestArea) {
           const pts = [];
           const coordinates = approx.data32S;
