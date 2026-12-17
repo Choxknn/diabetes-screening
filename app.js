@@ -1139,7 +1139,7 @@ async function renderTemplates() {
     state.templateGridStep=Number($("#template-grid-step").value)||2;
     drawTemplate();
   };
-  $("[data-template-align]").forEach((button)=>button.onclick=()=>performTemplateAlignment(button.dataset.templateAlign));
+  $$("[data-template-align]").forEach((button)=>button.onclick=()=>performTemplateAlignment(button.dataset.templateAlign));
   document.querySelectorAll("[data-add-field]").forEach((button)=>button.onclick=()=>addTemplateField(button.dataset.addField));
   $("#new-template").onclick=()=>{state.currentTemplate={id:null,name:"แบบฟอร์มใหม่",paper_size:"A4",orientation:"portrait",page_width_mm:210,page_height_mm:297,elements:[],background_storage_path:null,print_preferences:{}};state.templateElements=[];state.templateSelectedIds=[];state.selectedElementId=null;state.templatePreviewMode=false;state.templateBackgroundUrl=null;state.templateBackgroundPath=null;state.templateBackgroundType=null;state.templateCanvasData=null;renderTemplates();};
   $("#sample-template").onclick=loadSampleTemplate;
