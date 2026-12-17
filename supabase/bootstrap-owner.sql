@@ -12,7 +12,7 @@ set role = 'owner',
 where id = (
   select id
   from auth.users
-  where lower(email) = lower('REPLACE_WITH_YOUR_ADMIN_EMAIL')
+  where lower(email) = lower('phanumatnokthai@gmail.com')
   limit 1
 );
 
@@ -23,7 +23,7 @@ select
   p.is_active
 from public.profiles p
 join auth.users u on u.id = p.id
-where lower(u.email) = lower('REPLACE_WITH_YOUR_ADMIN_EMAIL');
+where lower(u.email) = lower('phanumatnokthai@gmail.com');
 
 -- Add subsequent staff from Authentication > Users, then use an owner-only
 -- admin screen (to be added) or update their profile role here.
