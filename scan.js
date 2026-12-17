@@ -79,9 +79,8 @@ if(!token){
  showStatus("คำขอสแกนพร้อมใช้งาน กล้องจะเปิดเมื่อกดเริ่มสแกน","success");
  workspace.classList.remove("hide");
 }
+document.querySelector("#scan-camera-on").addEventListener("click",startCamera);
 document.querySelector("#scan-capture").addEventListener("click",scanCard);
 document.querySelector("#scan-camera-off").addEventListener("click",stopCamera);
 document.querySelector("#scan-submit").addEventListener("click",submit);
-document.querySelector("#scan-video").addEventListener("click",()=>{if(!stream)startCamera();});
-document.querySelector("#scan-capture").addEventListener("focus",()=>{if(!stream)startCamera();});
 window.addEventListener("pagehide",stopCamera);
