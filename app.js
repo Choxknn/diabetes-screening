@@ -348,7 +348,7 @@ function normalizeThaiNationalId(value) {
     "۰":"0","۱":"1","۲":"2","۳":"3","۴":"4","۵":"5","۶":"6","۷":"7","۸":"8","۹":"9",
     "０":"0","１":"1","２":"2","３":"3","４":"4","５":"5","６":"6","７":"7","８":"8","９":"9"
   };
-  return String(value ?? "").replace(/[๐-๙٠-٩۰-۹０-９]/g,(digit)=>digitMap[digit]||digit).replace(/[^0-9]/g,"").slice(0,13);
+  return String(value ?? "").replace(/[๐-๙٠-٩۰-۹０-９]/g,(digit)=>digitMap[digit]||digit).replace(/[^0-9]/g,"");
 }
 function validateThaiId(value) {
   const id=normalizeThaiNationalId(value);
