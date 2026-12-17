@@ -15,7 +15,7 @@ const $$ = (selector, root=document) => Array.from(root.querySelectorAll(selecto
 const state = {
   user: null, profile: null, view: "dashboard", events: [], patients: [],
   printPrefs: {
-    personal_fields: ["first_name","last_name","date_of_birth","sex","national_id_last4","phone","address"],
+    personal_fields: ["first_name","last_name","national_id","date_of_birth","age","sex","phone","address"],
     include_latest_screening: false, leave_current_values_blank: true, copies: 1
   },
   currentPrint: null, currentTemplate: null, selectedPrintTemplate: "", selectedElementId: null,
@@ -686,6 +686,22 @@ async function renderTemplates() {
     state.currentTemplate={id:null,name:"แบบฟอร์มใหม่",paper_size:"A4",orientation:"portrait",page_width_mm:210,page_height_mm:297,elements:[],background_storage_path:null,print_preferences:{}};
     state.templateElements=[];
   }
+  if(state.currentTemplate.background_storage_path && !state.templateBackgroundUrl && navigator.onLine){
+    const signed=await db.storage.from("clinical-documents").createSignedUrl(state.currentTemplate.background_storage_path,3600);
+    state.templateBackgroundUrl=signed.data?.signedUrl||null;
+    state.templateBackgroundType=state.currentTemplate.background_storage_path.toLowerCase().endsWith(".pdf")?"application/pdf":"image/png";
+    if(state.templateBackgroundUrl && state.templateBackgroundType==="application/pdf"){
+      try{
+        const pdfjs=await import("https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/pdf.min.mjs");
+        pdfjs.GlobalWorkerOptions.workerSrc="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/pdf.worker.min.mjs";
+        const pdf=await pdfjs.getDocument(state.templateBackgroundUrl).promise;
+        const page=await pdf.getPage(1);const viewport=page.getViewport({scale:2});
+        const canvas=document.createElement("canvas");canvas.width=viewport.width;canvas.height=viewport.height;
+        await page.render({canvasContext:canvas.getContext("2d"),viewport}).promise;
+        state.templateCanvasData=canvas.toDataURL("image/png");
+      }catch(error){toast("เปิดตัวอย่าง PDF ไม่สำเร็จ: "+error.message,"error");}
+    }
+  }
   container.innerHTML=`
     <div class="page-head"><div><h1>ออกแบบเอกสาร</h1><p>อัปโหลดแบบฟอร์มและลากกรอบข้อมูลไปยังตำแหน่งที่ต้องการสำหรับการพิมพ์</p></div><div class="button-row"><button class="btn secondary" id="new-template">＋ แบบฟอร์มใหม่</button><button class="btn primary" id="save-template">บันทึกแบบฟอร์ม</button></div></div>
     <div class="template-layout">
@@ -705,7 +721,7 @@ async function renderTemplates() {
     </div>`;
   drawTemplate();
   $$("[data-add-field]").forEach((button)=>button.onclick=()=>addTemplateField(button.dataset.addField));
-  $("#new-template").onclick=()=>{state.currentTemplate={id:null,name:"แบบฟอร์มใหม่",paper_size:"A4",orientation:"portrait",page_width_mm:210,page_height_mm:297,elements:[],background_storage_path:null,print_preferences:{}};state.templateElements=[];state.templateBackgroundUrl=null;renderTemplates();};
+  $("#new-template").onclick=()=>{state.currentTemplate={id:null,name:"แบบฟอร์มใหม่",paper_size:"A4",orientation:"portrait",page_width_mm:210,page_height_mm:297,elements:[],background_storage_path:null,print_preferences:{}};state.templateElements=[];state.templateBackgroundUrl=null;state.templateBackgroundPath=null;state.templateBackgroundType=null;state.templateCanvasData=null;renderTemplates();};
   $("#save-template").onclick=saveTemplate;
   $("#template-name").onchange=()=>state.currentTemplate.name=$("#template-name").value.trim()||"แบบฟอร์มไม่มีชื่อ";
   $("#template-file").onchange=uploadTemplateBackground;
