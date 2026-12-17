@@ -576,7 +576,7 @@ async function renderPrintPage() {
   }
   let paperMarkup="";
   if(chosenTemplate){
-    paperMarkup=buildTemplatePaper(chosenTemplate,p,latest,age,backgroundUrl);
+    paperMarkup=buildTemplatePaper(chosenTemplate,p,state.printPrefs.include_latest_screening?latest:null,age,backgroundUrl);
   } else {
     const personalMarkup=personalFields.filter(([key])=>state.printPrefs.personal_fields.includes(key)).map(([key,label])=>{
       return "<div class='print-field'><span>"+label+"</span><strong>"+esc(valueMap[key]||"—")+"</strong></div>";
