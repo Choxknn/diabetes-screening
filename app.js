@@ -18,7 +18,7 @@ const state = {
     personal_fields: ["first_name","last_name","national_id","date_of_birth","age","sex","phone","address"],
     include_latest_screening: false, leave_current_values_blank: true, auto_print_after_registration: true, copies: 1, paper_size: "A4"
   },
-  currentPrint: null, currentTemplate: null, selectedPrintTemplate: "", selectedElementId: null,
+  currentPrint: null, currentTemplate: null, selectedPrintTemplate: "", selectedElementId: null, patientSearchQuery: "",
   templateElements: [], templateBackgroundUrl: null, templateBackgroundType: null,
   templateBackgroundPath: null, templateCanvasData: null
 };
@@ -726,7 +726,7 @@ async function renderPrintPage() {
   const queuedNotice=record.queued?"<div class='notice warn no-print' style='margin-bottom:15px'>ข้อมูลนี้บันทึกไว้ในอุปกรณ์และยังไม่ถูกส่งเข้าฐานข้อมูลส่วนกลาง จะแสดงสถานะรอซิงก์จนกว่าจะออนไลน์</div>":"";
   const fieldChecks=personalFields.map(([key,label])=>"<label class='checkbox-row'><input type='checkbox' data-print-field='"+key+"' "+(state.printPrefs.personal_fields.includes(key)?"checked":"")+"> "+label+"</label>").join("");
   container.innerHTML=
-    "<div class='page-head no-print'><div><h1>ใบบันทึกข้อมูลส่วนบุคคล</h1><p>ลงทะเบียนแล้ว · ตรวจสอบรายละเอียดก่อนพิมพ์เอกสาร</p></div><div class='button-row'><button class='btn secondary' id='back-register'>ลงทะเบียนคนถัดไป</button><button class='btn primary' id='print-now'>▤ พิมพ์เอกสาร</button></div></div>"+
+    "<div class='page-head no-print'><div><h1>ใบบันทึกข้อมูลส่วนบุคคล</h1><p>ลงทะเบียนแล้ว · ตรวจสอบรายละเอียดก่อนพิมพ์เอกสาร</p></div><div class='button-row'><button class='btn secondary' id='back-register'>"+(record.fromPatient?"กลับรายการผู้รับบริการ":"ลงทะเบียนคนถัดไป")+"</button><button class='btn primary' id='print-now'>▤ พิมพ์เอกสาร</button></div></div>"+
     queuedNotice+
     "<div class='grid two-col no-print' style='align-items:start;margin-bottom:16px'>"+
       "<div class='card'><h3 class='section-title'>ตั้งค่าข้อมูลที่จะพิมพ์</h3><div class='stack'>"+
@@ -784,24 +784,191 @@ async function renderPrintPage() {
     window.print();
     setTimeout(cleanup,30000);
   };
-  $("#back-register").onclick=()=>setView("register");
+  $("#back-register").onclick=()=>setView(record.fromPatient?"patients":"register");
+}
+function closePatientModal(backdrop) {
+  if(!backdrop)return;
+  const keyHandler=backdrop._escapeHandler;
+  if(keyHandler)document.removeEventListener("keydown",keyHandler);
+  backdrop.remove();
+}
+function attachPatientModal(backdrop) {
+  backdrop.addEventListener("click",(event)=>{if(event.target===backdrop)closePatientModal(backdrop);});
+  const handler=(event)=>{if(event.key==="Escape")closePatientModal(backdrop);};
+  backdrop._escapeHandler=handler;
+  document.addEventListener("keydown",handler);
+}
+async function openPatientDetails(patientId) {
+  const patient=state.patients.find((item)=>item.id===patientId);
+  if(!patient)return;
+  const backdrop=document.createElement("div");
+  backdrop.className="modal-backdrop";
+  backdrop.innerHTML="<div class='modal' style='width:min(100%,850px)'><div class='modal-head'><h3>ข้อมูลผู้รับบริการ</h3><button class='icon-btn' id='patient-detail-close'>✕</button></div><div id='patient-detail-content' class='stack'><div class='empty-state'>กำลังโหลดประวัติ...</div></div></div>";
+  document.body.appendChild(backdrop);attachPatientModal(backdrop);
+  $("#patient-detail-close",backdrop).onclick=()=>closePatientModal(backdrop);
+  try {
+    const [registrationsResult]=await Promise.all([
+      db.from("registrations").select("id,registered_at,status,notes,outreach_events(title,event_date,location)").eq("patient_id",patientId).order("registered_at",{ascending:false}).limit(30)
+    ]);
+    if(registrationsResult.error)throw registrationsResult.error;
+    const registrations=registrationsResult.data||[];
+    let screenings=[];
+    if(registrations.length){
+      const result=await db.from("screenings").select("id,registration_id,checked_at,weight_kg,height_cm,bmi,waist_cm,systolic_mmhg,diastolic_mmhg,glucose_mg_dl,fasting_status,notes").in("registration_id",registrations.map((item)=>item.id)).order("checked_at",{ascending:false}).limit(60);
+      if(result.error)throw result.error;
+      screenings=result.data||[];
+    }
+    const address=patient.address&&typeof patient.address==="object"?patient.address:{raw:String(patient.address||""),postal_code:""};
+    const age=patient.date_of_birth?Math.floor((Date.now()-new Date(patient.date_of_birth).getTime())/31557600000):null;
+    const statusLabel={registered:"ลงทะเบียนแล้ว",waiting:"รอตรวจ",screened:"ตรวจแล้ว",referred:"ส่งต่อ",cancelled:"ยกเลิก"};
+    const regMarkup=registrations.length?registrations.map((reg)=>{
+      const event=reg.outreach_events||{};
+      const resultRows=screenings.filter((item)=>item.registration_id===reg.id && hasScreeningResults(item));
+      const resultMarkup=resultRows.length?resultRows.map((item)=>{
+        const values=[
+          ["น้ำหนัก",item.weight_kg===null?"":item.weight_kg+" kg"],
+          ["ส่วนสูง",item.height_cm===null?"":item.height_cm+" cm"],
+          ["BMI",item.bmi],
+          ["รอบเอว",item.waist_cm===null?"":item.waist_cm+" cm"],
+          ["ความดัน",item.systolic_mmhg||item.diastolic_mmhg?String(item.systolic_mmhg??"—")+"/"+String(item.diastolic_mmhg??"—")+" mmHg":""],
+          ["น้ำตาล",item.glucose_mg_dl===null?"":item.glucose_mg_dl+" mg/dL"],
+          ["งดอาหาร",({fasting:"งดอาหาร",not_fasting:"ไม่งดอาหาร",unknown:"ไม่ทราบ"})[item.fasting_status]||""]
+        ].filter((pair)=>pair[1]!==null&&pair[1]!==undefined&&pair[1]!=="");
+        return "<div class='notice' style='margin-top:8px'><strong>ผลตรวจ "+fmtDate(item.checked_at)+"</strong><div class='small-text' style='margin-top:4px'>"+values.map((pair)=>esc(pair[0])+": "+esc(pair[1])).join(" · ")+"</div>"+(item.notes?"<div class='small-text'>หมายเหตุ: "+esc(item.notes)+"</div>":"")+"</div>";
+      }).join(""):"<div class='small-text' style='margin-top:8px'>ยังไม่มีผลตรวจที่บันทึก</div>";
+      return "<div class='card' style='box-shadow:none'><div class='row space-between'><div><strong>"+esc(event.title||"รอบออกหน่วย")+"</strong><div class='small-text'>"+fmtDate(event.event_date)+" · "+esc(event.location||"ไม่ระบุสถานที่")+"</div></div><span class='badge'>"+esc(statusLabel[reg.status]||reg.status||"—")+"</span></div>"+resultMarkup+"</div>";
+    }).join(""):"<div class='empty-state'>ยังไม่มีประวัติการลงทะเบียน</div>";
+    $("#patient-detail-content",backdrop).innerHTML=
+      "<div class='grid two-col'><div class='card' style='box-shadow:none'><div class='small-text'>ชื่อ-นามสกุล</div><strong>"+esc(patient.first_name+" "+patient.last_name)+"</strong>"+
+      "<div class='divider'></div><div class='small-text'>เลขประจำตัวประชาชน</div><strong>•••••••••"+esc(patient.national_id_last4||"----")+"</strong>"+
+      "<div class='divider'></div><div class='small-text'>วันเกิด / อายุ</div><strong>"+fmtDate(patient.date_of_birth)+" · "+(age===null?"—":age+" ปี")+"</strong>"+
+      "<div class='divider'></div><div class='small-text'>เพศ / เบอร์โทรศัพท์</div><strong>"+esc(({female:"หญิง",male:"ชาย",other:"อื่น ๆ",unspecified:"ไม่ระบุ"})[patient.sex]||"ไม่ระบุ")+" · "+esc(patient.phone||"—")+"</strong></div>"+
+      "<div class='card' style='box-shadow:none'><div class='small-text'>ที่อยู่</div><strong>"+esc(address.raw||"—")+"</strong><div class='small-text'>รหัสไปรษณีย์: "+esc(address.postal_code||"—")+"</div><div class='divider'></div><div class='small-text'>วันที่เพิ่มข้อมูล</div><strong>"+fmtDate(patient.created_at)+"</strong></div></div>"+
+      "<div><h4 class='section-title'>ประวัติการลงทะเบียนและผลตรวจ</h4><div class='stack'>"+regMarkup+"</div></div>"+
+      "<div class='button-row' style='justify-content:flex-end'><button class='btn secondary' id='patient-detail-edit'>แก้ไขข้อมูล</button><button class='btn primary' id='patient-detail-print'>พิมพ์ข้อมูล</button></div>";
+    $("#patient-detail-edit",backdrop).onclick=()=>{closePatientModal(backdrop);openPatientEditor(patientId);};
+    $("#patient-detail-print",backdrop).onclick=async()=>{closePatientModal(backdrop);await printPatientRecord(patientId);};
+  }catch(error){
+    $("#patient-detail-content",backdrop).innerHTML="<div class='notice warn'>โหลดข้อมูลไม่สำเร็จ: "+esc(error.message||error)+"</div>";
+  }
+}
+function openPatientEditor(patientId) {
+  const patient=state.patients.find((item)=>item.id===patientId);
+  if(!patient)return;
+  const address=patient.address&&typeof patient.address==="object"?patient.address:{raw:String(patient.address||""),postal_code:""};
+  const backdrop=document.createElement("div");
+  backdrop.className="modal-backdrop";
+  backdrop.innerHTML="<div class='modal'><div class='modal-head'><h3>แก้ไขข้อมูลผู้รับบริการ</h3><button class='icon-btn' id='patient-edit-close'>✕</button></div>"+
+    "<form id='patient-edit-form' class='stack'><div class='notice'>แก้ไขข้อมูลทั่วไปได้ เลขประจำตัวประชาชนถูกเข้ารหัสและไม่สามารถแก้ไขจากแบบฟอร์มนี้ได้</div>"+
+    "<div class='form-grid'><div class='field'><label>ชื่อ *</label><input name='first_name' required maxlength='120' value='"+esc(patient.first_name)+"'></div><div class='field'><label>นามสกุล *</label><input name='last_name' required maxlength='120' value='"+esc(patient.last_name)+"'></div>"+
+    "<div class='field'><label>วันเกิด</label><input name='date_of_birth' type='date' value='"+esc(patient.date_of_birth||"")+"'></div><div class='field'><label>เพศ</label><select name='sex'><option value='unspecified'>ไม่ระบุ</option><option value='female'>หญิง</option><option value='male'>ชาย</option><option value='other'>อื่น ๆ</option></select></div>"+
+    "<div class='field'><label>เบอร์โทรศัพท์</label><input name='phone' maxlength='30' value='"+esc(patient.phone||"")+"' placeholder='เบอร์โทรศัพท์'></div><div class='field'><label>เลขบัตร (4 หลักท้าย)</label><input value='•••••••••"+esc(patient.national_id_last4||"----")+"' disabled></div></div>"+
+    "<div class='field'><label>ที่อยู่</label><textarea name='address_raw'>"+esc(address.raw||"")+"</textarea></div><div class='field'><label>รหัสไปรษณีย์</label><input name='postal_code' maxlength='10' value='"+esc(address.postal_code||"")+"' /></div>"+
+    "<div class='form-actions'><button type='button' class='btn secondary' id='patient-edit-cancel'>ยกเลิก</button><button type='submit' class='btn primary'>บันทึกการแก้ไข</button></div></form></div>";
+  document.body.appendChild(backdrop);attachPatientModal(backdrop);
+  $("#patient-edit-close",backdrop).onclick=()=>closePatientModal(backdrop);
+  $("#patient-edit-cancel",backdrop).onclick=()=>closePatientModal(backdrop);
+  $("#patient-edit-form",backdrop).elements.sex.value=patient.sex||"unspecified";
+  $("#patient-edit-form",backdrop).onsubmit=async(event)=>{
+    event.preventDefault();
+    const form=event.currentTarget,button=form.querySelector("button[type=submit]");
+    const values=Object.fromEntries(new FormData(form).entries());
+    const payload={
+      first_name:values.first_name.trim(),last_name:values.last_name.trim(),
+      date_of_birth:values.date_of_birth||null,sex:values.sex||"unspecified",phone:values.phone.trim()||null,
+      address:{raw:values.address_raw.trim(),postal_code:values.postal_code.trim()}
+    };
+    if(!payload.first_name||!payload.last_name){toast("กรุณากรอกชื่อและนามสกุล","error");return;}
+    button.disabled=true;button.textContent="กำลังบันทึก...";
+    try{
+      const result=await db.from("patients").update(payload).eq("id",patientId).select("id,first_name,last_name,national_id_last4,date_of_birth,sex,phone,address,created_at").single();
+      if(result.error)throw result.error;
+      const index=state.patients.findIndex((item)=>item.id===patientId);
+      if(index>=0)state.patients[index]={...state.patients[index],...result.data};
+      closePatientModal(backdrop);toast("แก้ไขข้อมูลผู้รับบริการแล้ว","success");
+      await renderPatients();
+    }catch(error){button.disabled=false;button.textContent="บันทึกการแก้ไข";toast("บันทึกไม่สำเร็จ: "+(error.message||error),"error");}
+  };
+}
+async function printPatientRecord(patientId) {
+  const patient=state.patients.find((item)=>item.id===patientId);
+  if(!patient)return;
+  try{
+    const result=await db.from("registrations").select("id,registered_at,status,outreach_events(title,event_date,location)").eq("patient_id",patientId).order("registered_at",{ascending:false}).limit(1);
+    if(result.error)throw result.error;
+    const registration=result.data?.[0]||null;
+    state.currentPrint={
+      patient:{...patient,nationalId:patient.nationalId||null,national_id_last4:patient.national_id_last4},
+      registration,event:registration?.outreach_events||null,queued:false,fromPatient:true
+    };
+    await renderPrintPage();
+  }catch(error){toast("เปิดเอกสารพิมพ์ไม่สำเร็จ: "+(error.message||error),"error");}
 }
 async function renderPatients() {
   const container=$("#view-container");
   if(!navigator.onLine){container.innerHTML="<div class='notice warn'>รายการผู้รับบริการต้องเชื่อมต่อฐานข้อมูลเพื่อค้นหา ข้อมูลที่รอซิงก์จะยังอยู่ในอุปกรณ์นี้</div>";return;}
-  const {data,error}=await db.from("patients").select("id,first_name,last_name,national_id_last4,date_of_birth,sex,phone,created_at").order("created_at",{ascending:false}).limit(250);
+  const {data,error}=await db.from("patients").select("id,first_name,last_name,national_id_last4,date_of_birth,sex,phone,address,created_at").order("created_at",{ascending:false}).limit(250);
   if(error)throw error;
   state.patients=data||[];
-  container.innerHTML=`
-    <div class="page-head"><div><h1>ผู้รับบริการ</h1><p>ทะเบียนบุคคลกลาง ผู้รับบริการหนึ่งคนสามารถลงทะเบียนได้หลายรอบ</p></div><button class="btn primary" id="add-patient">＋ ลงทะเบียนใหม่</button></div>
-    <div class="card"><div class="row space-between" style="margin-bottom:14px"><input class="search-input" id="patient-search" placeholder="ค้นหาชื่อ นามสกุล หรือเลขบัตร 4 หลักท้าย" style="max-width:440px"><span class="small-text">${state.patients.length} รายการล่าสุด</span></div>
-    <div class="table-wrap"><table class="data-table"><thead><tr><th>ชื่อ-นามสกุล</th><th>เลขบัตร</th><th>วันเกิด</th><th>เพศ</th><th>เบอร์โทร</th></tr></thead><tbody id="patients-body"></tbody></table></div></div>`;
-  const draw=(query="")=>{
+  container.innerHTML=
+    "<div class='page-head'><div><h1>ผู้รับบริการ</h1><p>ทะเบียนบุคคลกลาง ผู้รับบริการหนึ่งคนสามารถลงทะเบียนได้หลายรอบ</p></div><button class='btn primary' id='add-patient'>＋ ลงทะเบียนใหม่</button></div>"+
+    "<div class='card'><div class='row space-between' style='margin-bottom:8px;gap:12px;flex-wrap:wrap'><input class='search-input' id='patient-search' placeholder='ค้นหาชื่อ นามสกุล หรือเลขบัตร 13 หลัก' style='max-width:480px' value='"+esc(state.patientSearchQuery)+"'><span class='small-text'>"+state.patients.length+" รายการล่าสุด</span></div><div id='patient-search-feedback' class='small-text' style='min-height:18px;margin-bottom:8px'>ค้นหาเลขบัตรได้ครบ 13 หลัก</div>"+
+    "<div class='table-wrap'><table class='data-table'><thead><tr><th>ชื่อ-นามสกุล</th><th>เลขบัตร</th><th>วันเกิด</th><th>เพศ</th><th>เบอร์โทร</th><th>จัดการ</th></tr></thead><tbody id='patients-body'></tbody></table></div></div>";
+  const feedback=$("#patient-search-feedback");
+  let searchMatch=null,searchTimer=null,searchRequest=0;
+  const draw=(query=state.patientSearchQuery||"")=>{
+    state.patientSearchQuery=query;
     const q=query.trim().toLowerCase();
-    const rows=state.patients.filter((p)=>(p.first_name+" "+p.last_name+" "+(p.national_id_last4||"")).toLowerCase().includes(q));
-    $("#patients-body").innerHTML=rows.length?rows.map((p)=>"<tr><td><strong>"+esc(p.first_name+" "+p.last_name)+"</strong></td><td>•••••••••"+esc(p.national_id_last4||"----")+"</td><td>"+fmtDate(p.date_of_birth)+"</td><td>"+({female:"หญิง",male:"ชาย",other:"อื่น",unspecified:"ไม่ระบุ"})[p.sex]+"</td><td>"+esc(p.phone||"—")+"</td></tr>").join(""):"<tr><td colspan='5' class='empty-state'>ไม่พบข้อมูล</td></tr>";
+    const digits=query.replace(/\D/g,"");
+    let rows=state.patients.filter((p)=>(p.first_name+" "+p.last_name+" "+(p.national_id_last4||"")).toLowerCase().includes(q));
+    if(searchMatch&&searchMatch.nationalId&&digits===searchMatch.nationalId&&!rows.some((p)=>p.id===searchMatch.id))rows=[searchMatch,...rows];
+    $("#patients-body").innerHTML=rows.length?rows.map((p)=>
+      "<tr><td><strong>"+esc(p.first_name+" "+p.last_name)+"</strong></td><td>•••••••••"+esc(p.national_id_last4||"----")+"</td><td>"+fmtDate(p.date_of_birth)+"</td><td>"+esc(({female:"หญิง",male:"ชาย",other:"อื่น ๆ",unspecified:"ไม่ระบุ"})[p.sex]||"ไม่ระบุ")+"</td><td>"+esc(p.phone||"—")+"</td>"+
+      "<td><div class='button-row' style='gap:5px'><button class='btn secondary small' data-patient-action='view' data-patient-id='"+p.id+"'>ดูข้อมูล</button><button class='btn secondary small' data-patient-action='edit' data-patient-id='"+p.id+"'>แก้ไข</button><button class='btn primary small' data-patient-action='print' data-patient-id='"+p.id+"'>พิมพ์</button></div></td></tr>"
+    ).join(""):"<tr><td colspan='6' class='empty-state'>ไม่พบข้อมูล</td></tr>";
   };
-  draw(); $("#patient-search").oninput=(event)=>draw(event.target.value);
+  draw();
+  $("#patient-search").oninput=(event)=>{
+    const query=event.target.value;
+    draw(query);
+    if(searchTimer)clearTimeout(searchTimer);
+    searchMatch=null;
+    const digits=query.replace(/\D/g,"");
+    const exactId=/^[\d\s-]+$/.test(query.trim())&&digits.length===13;
+    if(!exactId){feedback.textContent="ค้นหาจากชื่อ นามสกุล หรือพิมพ์เลขบัตรให้ครบ 13 หลัก";return;}
+    const requestId=++searchRequest;
+    feedback.textContent="กำลังค้นหาจากเลขบัตรประชาชน 13 หลัก...";
+    searchTimer=setTimeout(async()=>{
+      try{
+        const {data,error}=await db.functions.invoke("patient-identity",{body:{action:"lookup",nationalId:digits}});
+        if(requestId!==searchRequest)return;
+        if(error)throw error;
+        if(data?.error)throw new Error(data.error);
+        if(!data?.found||!data.patient){feedback.textContent="ไม่พบผู้รับบริการที่ตรงกับเลขบัตรนี้";draw(query);return;}
+        const found={
+          id:data.patient.id,nationalId:data.patient.nationalId||digits,national_id_last4:data.patient.nationalIdLast4,
+          first_name:data.patient.firstName,last_name:data.patient.lastName,date_of_birth:data.patient.dateOfBirth,
+          sex:data.patient.sex,phone:data.patient.phone,address:data.patient.address||{},created_at:null
+        };
+        searchMatch=found;
+        const index=state.patients.findIndex((item)=>item.id===found.id);
+        if(index>=0)state.patients[index]={...state.patients[index],...found};else state.patients.unshift(found);
+        feedback.textContent="พบข้อมูลตรงกับเลขบัตร 13 หลักแล้ว";
+        draw(query);
+      }catch(error){
+        if(requestId!==searchRequest)return;
+        feedback.textContent=error.message||"ค้นหาเลขบัตรไม่สำเร็จ";
+      }
+    },250);
+  };
+  $("#patients-body").onclick=async(event)=>{
+    const button=event.target.closest("[data-patient-action]");
+    if(!button)return;
+    const patientId=button.dataset.patientId;
+    if(button.dataset.patientAction==="view")await openPatientDetails(patientId);
+    if(button.dataset.patientAction==="edit")openPatientEditor(patientId);
+    if(button.dataset.patientAction==="print")await printPatientRecord(patientId);
+  };
   $("#add-patient").onclick=()=>setView("register");
 }
 async function renderScreening() {
