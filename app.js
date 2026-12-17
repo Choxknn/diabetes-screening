@@ -285,7 +285,7 @@ function thDigits(text) {
   return String(text||"").replace(/[๐-๙]/g,(d)=>map[d]||d);
 }
 function parseThaiNameFromOcr(raw) {
-  const lines=thDigits(raw).split(/[\\r\\n]+/).map(line=>line.trim()).filter(Boolean);
+  const lines=thDigits(raw).split(/[\r\n]+/).map(line=>line.trim()).filter(Boolean);
   for(const line of lines){
     const clean=line.replace(/ชื่อตัวและชื่อสกุล|ชื่อ-นามสกุล|Name and Last name/gi," ").trim();
     const match=clean.match(/(นางสาว|เด็กชาย|เด็กหญิง|นาย|นาง)\\s*([ก-๙]{2,30})\\s+([ก-๙]{2,40})/);
