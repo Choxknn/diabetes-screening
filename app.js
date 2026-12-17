@@ -34,7 +34,7 @@ const screeningLabels = {
 };
 const fieldOptions = [
   ["full_name","ชื่อ-นามสกุล"],["first_name","ชื่อ"],["last_name","นามสกุล"],
-  ["national_id_last4","เลขบัตร 4 หลักท้าย"],["date_of_birth","วันเกิด"],["age","อายุ"],
+  ["national_id","เลขประจำตัวประชาชน 13 หลัก"],["national_id_last4","เลขบัตร 4 หลักท้าย"],["date_of_birth","วันเกิด"],["age","อายุ"],
   ["phone","เบอร์โทรศัพท์"],["address","ที่อยู่"],["last_weight","น้ำหนักครั้งล่าสุด"],
   ["last_glucose","น้ำตาลครั้งล่าสุด"],["last_bp","ความดันครั้งล่าสุด"],["current_blank","ช่องเขียนผลปีนี้"]
 ];
@@ -392,11 +392,14 @@ async function openRemoteScan(eventId) {
       backdrop.remove();
     };
     $("#remote-scan-close",backdrop).onclick=close;
-    $("#remote-copy-link",backdrop).onclick=()=>{navigator.clipboard?.writeText(urlInput.value).then(()=>toast("คัดลอกลิงก์แล้ว","success")).catch(()=>{urlInput.select();document.execCommand("copy");toast("คัดลอกลิงก์แล้ว","success");});};
+    $("#remote-copy-link",backdrop).onclick=async()=>{try{if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(urlInput.value);}else{urlInput.select();document.execCommand("copy");}toast("คัดลอกลิงก์แล้ว","success");}catch(error){urlInput.select();document.execCommand("copy");toast("เลือกข้อความลิงก์แล้ว สามารถคัดลอกได้","success");}};
     try{
-      const QR=await import("https://esm.sh/qrcode@1.5.4");
+      const QRModule=await import("https://esm.sh/qrcode@1.5.4");
+      const QR=QRModule.default||QRModule;
+      const drawQR=QR.toCanvas||QRModule.toCanvas;
+      if(!drawQR)throw new Error("QR library unavailable");
       const canvas=document.createElement("canvas");
-      await QR.toCanvas(canvas,data.scanUrl,{width:230,margin:2,errorCorrectionLevel:"M"});
+      await drawQR(canvas,data.scanUrl,{width:230,margin:2,errorCorrectionLevel:"M"});
       qrWrap.innerHTML="";qrWrap.appendChild(canvas);
     }catch(error){
       qrWrap.textContent="สร้าง QR Code ไม่สำเร็จ กรุณาคัดลอกลิงก์ด้านล่าง";
@@ -495,6 +498,7 @@ function templateValue(key,p,latest,age) {
     full_name: (p.first_name || "") + " " + (p.last_name || ""),
     first_name: p.first_name || "",
     last_name: p.last_name || "",
+    national_id: p.nationalId || ("•••••••••" + (p.national_id_last4 || "")),
     national_id_last4: p.national_id_last4 || (p.nationalId ? p.nationalId.slice(-4) : "—"),
     date_of_birth: fmtDate(p.date_of_birth),
     age: age === null ? "—" : age + " ปี",
