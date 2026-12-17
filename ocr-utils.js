@@ -142,7 +142,8 @@ export async function detectAndRectifyThaiIdCard(source) {
         const frameArea = width * height;
         if (ratio > 1.35 && ratio < 1.90 && area > frameArea * 0.055 && area > bestArea) {
           const pts = [];
-          for (let p = 0; p < 4; p++) pts.push({ x: approx.intAt(p, 0), y: approx.intAt(p, 1) });
+          const coordinates = approx.data32S;
+          for (let p = 0; p < 4; p++) pts.push({ x: coordinates[p * 2], y: coordinates[p * 2 + 1] });
           best = orderCardPoints(pts);
           bestArea = area;
         }
