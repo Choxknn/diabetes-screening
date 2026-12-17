@@ -441,6 +441,7 @@ async function openRemoteScan(eventId) {
           }
           $("#remote-scan-status",backdrop).className="notice good";
           $("#remote-scan-status",backdrop).textContent=parsedName?"ได้รับเลขบัตรและแนะนำชื่อแล้ว กรุณาตรวจสอบก่อนบันทึก":"ได้รับเลขบัตรแล้ว กรุณาตรวจชื่อ-นามสกุลด้วยตนเอง";
+          await db.functions.invoke("scan-bridge",{body:{action:"ack",sessionId:data.sessionId}});
           toast("ได้รับเลขบัตรจากมือถือแล้ว","success");
         }else if(result.data?.status==="expired"||seconds<=0){
           if(timer)clearInterval(timer);
