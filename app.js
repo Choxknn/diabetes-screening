@@ -50,7 +50,12 @@ function templateDimensions(template=state.currentTemplate) {
   return {width:Number(template?.page_width_mm)||fallback.width,height:Number(template?.page_height_mm)||fallback.height};
 }
 function hasScreeningResults(screening) {
-  return !!screening && Object.keys(screeningLabels).some((key)=>screening[key]!==null && screening[key]!==undefined && String(screening[key]).trim()!=="");
+  return !!screening && Object.keys(screeningLabels).some((key)=>{
+    const value=screening[key];
+    if(value===null||value===undefined||String(value).trim()===""||String(value).trim()==="—")return false;
+    if(key==="fasting_status" && ["unknown","ไม่ทราบ"].includes(String(value).trim().toLowerCase()))return false;
+    return true;
+  });
 }
 function thaiYear(value) {
   if(!value)return "";
@@ -67,7 +72,7 @@ function buildScreeningTableMarkup(latest,includeLatest,leaveCurrentBlank,extraC
     return "<tr><td>"+label+"</td>"+(showLatest?"<td>"+esc(value===null||value===undefined||value===""?"—":value)+"</td>":"")+(showCurrent?"<td class='blank-line'></td>":"")+"</tr>";
   }).join("");
   return "<table class='print-table "+extraClass+"'><thead><tr><th>รายการตรวจ</th>"+
-    (showLatest?"<th>ผลตรวจล่าสุด (พ.ศ. "+thaiYear(latest.checked_at)+")</th>":"")+
+    (showLatest?"<th>ผลตรวจล่าสุด (พ.ศ. "+thaiYear(latest.checked_at||latest.created_at)+")</th>":"")+
     (showCurrent?"<th>ผลตรวจปี "+(new Date().getFullYear()+543)+"</th>":"")+"</tr></thead><tbody>"+rows+"</tbody></table>";
 }
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
@@ -598,8 +603,8 @@ async function savePrintPrefs() {
 async function getLatestScreening(patientId) {
   const {data:registrations,error}=await db.from("registrations").select("id,registered_at").eq("patient_id",patientId).order("registered_at",{ascending:false}).limit(30);
   if(error||!registrations?.length)return null;
-  const {data}=await db.from("screenings").select("*").in("registration_id",registrations.map((row)=>row.id)).order("checked_at",{ascending:false}).limit(1);
-  return data?.[0]||null;
+  const {data}=await db.from("screenings").select("*").in("registration_id",registrations.map((row)=>row.id)).order("checked_at",{ascending:false}).limit(30);
+  return data?.find(hasScreeningResults)||null;
 }
 function templateValue(key,p,latest,age,record,element) {
   const bp = latest && (latest.systolic_mmhg || latest.diastolic_mmhg)
@@ -706,7 +711,7 @@ async function renderPrintPage() {
       return "<div class='print-field'><span>"+label+"</span><strong>"+esc(valueMap[key]||"—")+"</strong></div>";
     }).join("");
     const tableMarkup=buildScreeningTableMarkup(latest,state.printPrefs.include_latest_screening,state.printPrefs.leave_current_values_blank);
-    const historyMarkup=tableMarkup?"<h3 style='font-size:12pt;margin:9mm 0 2mm'>ตารางตรวจคัดกรองและเปรียบเทียบผล</h3>"+tableMarkup+(hasScreeningResults(latest)?"<p style='font-size:9pt;margin-top:3mm'>วันที่ตรวจล่าสุด: "+fmtDate(latest.checked_at)+"</p>":""):"";
+    const historyMarkup=tableMarkup?"<h3 style='font-size:12pt;margin:9mm 0 2mm'>ตารางตรวจคัดกรองและเปรียบเทียบผล</h3>"+tableMarkup+(hasScreeningResults(latest)?"<p style='font-size:9pt;margin-top:3mm'>วันที่ตรวจล่าสุด: "+fmtDate(latest.checked_at||latest.created_at)+"</p>":""):"";
     const standardDimensions=getPaperDimensions(state.printPrefs.paper_size||"A4");
     paperMarkup="<article class='print-paper' id='print-paper' data-paper-size='"+esc(state.printPrefs.paper_size||"A4")+"' style='width:"+standardDimensions.width+"mm;min-height:"+standardDimensions.height+"mm'><h2>ใบบันทึกข้อมูลผู้รับบริการ</h2><p class='sub'>ออกหน่วยตรวจคัดกรองเบาหวาน · "+esc(record.event?.title||"")+"</p><div class='print-grid'>"+
       personalMarkup+"</div>"+historyMarkup+
