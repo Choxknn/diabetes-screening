@@ -4,39 +4,44 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#f4f8fb">
-  <title>ScreenCare | สแกนบัตรประชาชน</title>
+  <title>ScreenCare | มือถือสแกนประจำ</title>
   <link rel="stylesheet" href="./styles.css">
   <script src="./config.js"></script>
 </head>
 <body>
   <main class="auth-wrap">
-    <section class="auth-card" style="width:min(100%,520px)">
-      <div class="brand-row"><div class="brand-mark">S</div><div><h1>ScreenCare</h1><p>สแกนบัตรประชาชนเพื่อส่งข้อมูลไปยังเครื่องหลัก</p></div></div>
-      <div id="scan-status" class="notice info" style="margin-bottom:16px">กำลังตรวจสอบคำขอสแกน...</div>
+    <section class="auth-card scan-auth-card" style="width:min(100%,560px)">
+      <div class="brand-row"><div class="brand-mark">S</div><div><h1>ScreenCare</h1><p>มือถือสแกนบัตรประจำ</p></div></div>
+      <div id="scan-pair-status" class="notice info" style="margin-bottom:16px">กำลังตรวจสอบการจับคู่มือถือ...</div>
+      <div id="scan-status" class="notice info" style="margin-bottom:16px">พร้อมตรวจสอบสถานะกล้อง</div>
       <div id="scan-workspace" class="stack hide">
-        <div class="video-stage"><video id="scan-video" autoplay playsinline></video></div>
+        <div class="scan-device-heading">
+          <span class="badge success">เชื่อมต่อกับเครื่องหลักแล้ว</span>
+          <span class="small-text">สแกนซ้ำได้จนกว่าจะรีเซ็ตเปลี่ยนเครื่อง</span>
+        </div>
+        <div class="video-stage scan-video-stage">
+          <video id="scan-video" autoplay playsinline></video>
+          <div class="card-guide"><span>วางบัตรให้เต็มกรอบ</span></div>
+        </div>
         <div class="button-row">
           <button class="btn secondary" id="scan-camera-on">เปิดกล้อง</button>
           <button class="btn primary" id="scan-capture">ถ่ายภาพและอ่านข้อความ</button>
-          <button class="btn secondary" id="scan-camera-off">ปิดกล้อง</button>
+          <button class="btn secondary" id="scan-camera-off">ปิดกล้องชั่วคราว</button>
         </div>
         <div class="field">
           <label for="scan-id">เลขประจำตัวประชาชน 13 หลัก</label>
-          <input id="scan-id" inputmode="numeric" maxlength="13" placeholder="กรอกเองได้หาก OCR อ่านไม่ครบ">
+          <input id="scan-id" inputmode="numeric" maxlength="13" autocomplete="off" placeholder="เลขบัตรที่อ่านได้จะปรากฏที่นี่">
+          <span class="hint">ระบบจะเติมสีเขียวเมื่ออ่านครบและผ่านเลขตรวจสอบ หากไม่ชัดจะไม่กรอกเดาให้</span>
         </div>
         <div class="field">
-          <label for="scan-ocr-text">ข้อความที่ OCR อ่านได้ (ตรวจทานได้)</label>
-          <textarea id="scan-ocr-text" rows="4" placeholder="ข้อความจากบัตรที่อ่านได้จะปรากฏที่นี่"></textarea>
+          <label for="scan-ocr-text">ข้อความจากบัตรเพื่อให้เจ้าหน้าที่ตรวจเทียบ</label>
+          <textarea id="scan-ocr-text" rows="4" placeholder="ข้อความ OCR จะปรากฏที่นี่ ชื่อและนามสกุลให้ตรวจจากบัตรจริง"></textarea>
         </div>
-        <div class="notice warn">ตรวจสอบเลขบัตรให้ถูกต้องก่อนส่ง ภาพถ่ายประมวลผลภายในอุปกรณ์นี้และไม่ถูกอัปโหลด</div>
+        <div class="notice warn">กรุณาเทียบเลขกับบัตรจริงก่อนส่ง ภาพบัตรถูกประมวลผลภายในมือถือ ไม่ส่งภาพขึ้นเซิร์ฟเวอร์</div>
         <button class="btn primary full" id="scan-submit">ส่งข้อมูลกลับเครื่องหลัก</button>
+        <p class="small-text" style="text-align:center">หลังส่งข้อมูลแล้ว กล้องและการเชื่อมต่อจะยังเปิดอยู่ พร้อมสแกนบัตรคนถัดไป</p>
       </div>
-      <div id="scan-complete" class="hide">
-        <div class="stat-icon" style="margin:0 auto 12px;width:58px;height:58px;border-radius:20px;font-size:28px">✓</div>
-        <h2 style="text-align:center">ส่งข้อมูลสำเร็จ</h2>
-        <p class="small-text" style="text-align:center">ข้อมูลถูกส่งกลับไปยังเครื่องหลักแล้ว สามารถปิดหน้านี้ได้</p>
-      </div>
-      <p class="small-text" style="margin-top:18px;text-align:center">ลิงก์สแกนใช้ครั้งเดียวและหมดอายุใน 5 นาที</p>
+      <p class="small-text" style="margin-top:18px;text-align:center">QR ใช้สำหรับจับคู่ครั้งแรกเท่านั้น หลังจับคู่แล้วเปิดหน้านี้ค้างไว้หรือกลับมาเปิดใหม่ได้ จนกว่าเครื่องหลักจะกด “รีเซ็ต / เปลี่ยนมือถือ”</p>
     </section>
   </main>
   <script type="module" src="./scan.js"></script>
