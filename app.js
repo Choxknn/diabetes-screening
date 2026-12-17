@@ -297,7 +297,7 @@ async function renderEvents() {
     </form></div>` : ""}
     <div class="card"><div class="row space-between" style="margin-bottom:14px"><h3 class="section-title" style="margin:0">รายการรอบออกหน่วย</h3><span class="small-text">${state.events.length} รายการ</span></div>
       <div class="table-wrap"><table class="data-table"><thead><tr><th>กิจกรรม</th><th>วันที่</th><th>สถานที่</th><th>สถานะ</th><th></th></tr></thead><tbody>
-      ${state.events.length ? state.events.map((item)=>"<tr><td><strong>"+esc(item.title)+"</strong><div class='small-text'>"+esc(item.organization_name||"")+"</div></td><td>"+fmtDate(item.event_date)+"</td><td>"+esc(item.location||"—")+"</td><td><span class='badge "+(item.status==="open"?"success":item.status==="closed"?"":"warning")+"'>"+({planned:"วางแผน",open:"เปิดรับ",closed:"ปิดแล้ว",cancelled:"ยกเลิก"}[item.status]||item.status)+"</span></td><td><button class='btn secondary small' data-register-event='"+item.id+"'>ลงทะเบียน</button></td></tr>").join("") : "<tr><td colspan='5' class='empty-state'>ยังไม่มีรอบออกหน่วย</td></tr>"}
+      ${state.events.length ? state.events.map((item)=>"<tr><td><strong>"+esc(item.title)+"</strong><div class='small-text'>"+esc(item.organization_name||"")+"</div></td><td>"+fmtDate(item.event_date)+"</td><td>"+esc(item.location||"—")+"</td><td><span class='badge "+(item.status==="open"?"success":item.status==="closed"?"":"warning")+"'>"+({planned:"วางแผน",open:"เปิดรับ",closed:"ปิดแล้ว",cancelled:"ยกเลิก"}[item.status]||item.status)+"</span></td><td><div class='button-row' style='gap:5px'><button class='btn secondary small' data-register-event='"+item.id+"'>ลงทะเบียน</button>"+(canCreate?"<button class='btn danger small' data-delete-event='"+item.id+"'>ลบ</button>":"")+"</div></td></tr>").join("") : "<tr><td colspan='5' class='empty-state'>ยังไม่มีรอบออกหน่วย</td></tr>"}
       </tbody></table></div>
     </div>`;
   if (canCreate) {
@@ -312,7 +312,34 @@ async function renderEvents() {
       toast("สร้างรอบออกหน่วยแล้ว","success"); await refreshEvents(); await renderEvents();
     };
   }
-  $$("[data-register-event]").forEach(button=>button.onclick=()=>{state.preselectedEvent=button.dataset.registerEvent;setView("register");});
+  $("[data-register-event]").forEach(button=>button.onclick=()=>{state.preselectedEvent=button.dataset.registerEvent;setView("register");});
+  $("[data-delete-event]").forEach(button=>button.onclick=async()=>{
+    if(!canAdmin()){toast("เฉพาะเจ้าของระบบหรือผู้ดูแลที่ลบรอบออกหน่วยได้","error");return;}
+    const eventId=button.dataset.deleteEvent;
+    const eventRecord=state.events.find((item)=>item.id===eventId);
+    if(!eventRecord)return;
+    button.disabled=true;
+    try{
+      const registrationsResult=await db.from("registrations").select("id").eq("event_id",eventId);
+      if(registrationsResult.error)throw registrationsResult.error;
+      const registrationIds=(registrationsResult.data||[]).map((item)=>item.id);
+      let screeningCount=0;
+      if(registrationIds.length){
+        const screeningResult=await db.from("screenings").select("id",{count:"exact",head:true}).in("registration_id",registrationIds);
+        if(screeningResult.error)throw screeningResult.error;
+        screeningCount=screeningResult.count||0;
+      }
+      const message="ยืนยันลบรอบออกหน่วย \""+eventRecord.title+"\" ใช่หรือไม่?\\n\\nรายการลงทะเบียนที่จะถูกลบ: "+registrationIds.length+"\\nผลตรวจที่จะถูกลบ: "+screeningCount+"\\n\\nการลบนี้ไม่สามารถย้อนกลับได้";
+      if(!window.confirm(message)){button.disabled=false;return;}
+      const result=await db.rpc("admin_delete_outreach_event",{p_event_id:eventId});
+      if(result.error)throw result.error;
+      toast("ลบรอบออกหน่วยและข้อมูลที่เกี่ยวข้องแล้ว","success");
+      await refreshEvents();await renderEvents();
+    }catch(error){
+      button.disabled=false;
+      toast("ลบรอบออกหน่วยไม่สำเร็จ: "+(error.message||error),"error");
+    }
+  });
 }
 function validateThaiId(id) {
   if (!/^\d{13}$/.test(id)) return false;
@@ -865,7 +892,7 @@ async function openPatientDetails(patientId) {
           ["น้ำตาล",item.glucose_mg_dl===null?"":item.glucose_mg_dl+" mg/dL"],
           ["งดอาหาร",({fasting:"งดอาหาร",not_fasting:"ไม่งดอาหาร",unknown:"ไม่ทราบ"})[item.fasting_status]||""]
         ].filter((pair)=>pair[1]!==null&&pair[1]!==undefined&&pair[1]!=="");
-        return "<div class='notice' style='margin-top:8px'><strong>ผลตรวจ "+fmtDate(item.checked_at)+"</strong><div class='small-text' style='margin-top:4px'>"+values.map((pair)=>esc(pair[0])+": "+esc(pair[1])).join(" · ")+"</div>"+(item.notes?"<div class='small-text'>หมายเหตุ: "+esc(item.notes)+"</div>":"")+"</div>";
+        return "<div class='notice' style='margin-top:8px'><div class='row space-between'><strong>ผลตรวจ "+fmtDate(item.checked_at)+"</strong>"+(canAdmin()?"<button class='btn danger small' data-delete-screening='"+item.id+"'>ลบผลตรวจ</button>":"")+"</div><div class='small-text' style='margin-top:4px'>"+values.map((pair)=>esc(pair[0])+": "+esc(pair[1])).join(" · ")+"</div>"+(item.notes?"<div class='small-text'>หมายเหตุ: "+esc(item.notes)+"</div>":"")+"</div>";
       }).join(""):"<div class='small-text' style='margin-top:8px'>ยังไม่มีผลตรวจที่บันทึก</div>";
       return "<div class='card' style='box-shadow:none'><div class='row space-between'><div><strong>"+esc(event.title||"รอบออกหน่วย")+"</strong><div class='small-text'>"+fmtDate(event.event_date)+" · "+esc(event.location||"ไม่ระบุสถานที่")+"</div></div><span class='badge'>"+esc(statusLabel[reg.status]||reg.status||"—")+"</span></div>"+resultMarkup+"</div>";
     }).join(""):"<div class='empty-state'>ยังไม่มีประวัติการลงทะเบียน</div>";
@@ -877,6 +904,23 @@ async function openPatientDetails(patientId) {
       "<div class='card' style='box-shadow:none'><div class='small-text'>ที่อยู่</div><strong>"+esc(address.raw||"—")+"</strong><div class='small-text'>รหัสไปรษณีย์: "+esc(address.postal_code||"—")+"</div><div class='divider'></div><div class='small-text'>วันที่เพิ่มข้อมูล</div><strong>"+fmtDate(patient.created_at)+"</strong></div></div>"+
       "<div><h4 class='section-title'>ประวัติการลงทะเบียนและผลตรวจ</h4><div class='stack'>"+regMarkup+"</div></div>"+
       "<div class='button-row' style='justify-content:flex-end'><button class='btn secondary' id='patient-detail-edit'>แก้ไขข้อมูล</button><button class='btn primary' id='patient-detail-print'>พิมพ์ข้อมูล</button></div>";
+    $("#patient-detail-content",backdrop).onclick=async(event)=>{
+      const deleteButton=event.target.closest("[data-delete-screening]");
+      if(!deleteButton)return;
+      if(!canAdmin()){toast("เฉพาะเจ้าของระบบหรือผู้ดูแลที่ลบผลตรวจได้","error");return;}
+      if(!window.confirm("ยืนยันลบผลตรวจรายการนี้ใช่หรือไม่? การลบไม่สามารถย้อนกลับได้"))return;
+      deleteButton.disabled=true;
+      try{
+        const result=await db.from("screenings").delete().eq("id",deleteButton.dataset.deleteScreening);
+        if(result.error)throw result.error;
+        toast("ลบผลตรวจแล้ว","success");
+        closePatientModal(backdrop);
+        await openPatientDetails(patientId);
+      }catch(error){
+        deleteButton.disabled=false;
+        toast("ลบผลตรวจไม่สำเร็จ: "+(error.message||error),"error");
+      }
+    };
     $("#patient-detail-edit",backdrop).onclick=()=>{closePatientModal(backdrop);openPatientEditor(patientId);};
     $("#patient-detail-print",backdrop).onclick=async()=>{closePatientModal(backdrop);await printPatientRecord(patientId);};
   }catch(error){
@@ -966,7 +1010,7 @@ async function renderPatients() {
         ? "<span>"+esc(p.nationalId)+"</span> <button class='btn secondary small' data-patient-action='hide-id' data-patient-id='"+p.id+"'>ซ่อน</button>"
         : "<span>•••••••••"+esc(p.national_id_last4||"----")+"</span> <button class='btn secondary small' data-patient-action='reveal-id' data-patient-id='"+p.id+"'>แสดงเต็ม</button>";
       return "<tr><td><strong>"+esc(p.first_name+" "+p.last_name)+"</strong></td><td>"+nationalIdCell+"</td><td>"+fmtDate(p.date_of_birth)+"</td><td>"+esc(({female:"หญิง",male:"ชาย",other:"อื่น ๆ",unspecified:"ไม่ระบุ"})[p.sex]||"ไม่ระบุ")+"</td><td>"+esc(p.phone||"—")+"</td>"+
-      "<td><div class='button-row' style='gap:5px'><button class='btn secondary small' data-patient-action='view' data-patient-id='"+p.id+"'>ดูข้อมูล</button><button class='btn secondary small' data-patient-action='edit' data-patient-id='"+p.id+"'>แก้ไข</button><button class='btn primary small' data-patient-action='print' data-patient-id='"+p.id+"'>พิมพ์</button></div></td></tr>";
+      "<td><div class='button-row' style='gap:5px'><button class='btn secondary small' data-patient-action='view' data-patient-id='"+p.id+"'>ดูข้อมูล</button><button class='btn secondary small' data-patient-action='edit' data-patient-id='"+p.id+"'>แก้ไข</button><button class='btn primary small' data-patient-action='print' data-patient-id='"+p.id+"'>พิมพ์</button>"+(canAdmin()?"<button class='btn danger small' data-patient-action='delete' data-patient-id='"+p.id+"'>ลบ</button>":"")</div></td></tr>";
     }).join(""):"<tr><td colspan='6' class='empty-state'>ไม่พบข้อมูล</td></tr>";
   };
   draw();
@@ -1025,6 +1069,35 @@ async function renderPatients() {
       const patient=state.patients.find((item)=>item.id===patientId);
       if(patient)patient.hideNationalId=true;
       draw(state.patientSearchQuery);
+      return;
+    }
+    if(action==="delete"){
+      if(!canAdmin()){toast("เฉพาะเจ้าของระบบหรือผู้ดูแลที่ลบข้อมูลผู้รับบริการได้","error");return;}
+      const patient=state.patients.find((item)=>item.id===patientId);
+      if(!patient)return;
+      button.disabled=true;
+      try{
+        const registrationsResult=await db.from("registrations").select("id").eq("patient_id",patientId);
+        if(registrationsResult.error)throw registrationsResult.error;
+        const registrationIds=(registrationsResult.data||[]).map((item)=>item.id);
+        let screeningCount=0;
+        if(registrationIds.length){
+          const screeningResult=await db.from("screenings").select("id",{count:"exact",head:true}).in("registration_id",registrationIds);
+          if(screeningResult.error)throw screeningResult.error;
+          screeningCount=screeningResult.count||0;
+        }
+        const name=patient.first_name+" "+patient.last_name;
+        const message="ยืนยันลบผู้รับบริการ \""+name+"\" ใช่หรือไม่?\\n\\nประวัติลงทะเบียนที่จะถูกลบ: "+registrationIds.length+"\\nผลตรวจที่จะถูกลบ: "+screeningCount+"\\n\\nระบบจะลบข้อมูลบุคคลและประวัติทั้งหมดอย่างถาวร";
+        if(!window.confirm(message)){button.disabled=false;return;}
+        const result=await db.rpc("admin_delete_patient_record",{p_patient_id:patientId});
+        if(result.error)throw result.error;
+        state.patients=state.patients.filter((item)=>item.id!==patientId);
+        toast("ลบข้อมูลผู้รับบริการและประวัติที่เกี่ยวข้องแล้ว","success");
+        draw(state.patientSearchQuery);
+      }catch(error){
+        button.disabled=false;
+        toast("ลบข้อมูลไม่สำเร็จ: "+(error.message||error),"error");
+      }
       return;
     }
     if(action==="view")await openPatientDetails(patientId);
