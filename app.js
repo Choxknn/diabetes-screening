@@ -801,6 +801,18 @@ function attachPatientModal(backdrop) {
   backdrop._escapeHandler=handler;
   document.addEventListener("keydown",handler);
 }
+async function fetchPatientNationalId(patientId) {
+  const localPatient=state.patients.find((item)=>item.id===patientId);
+  if(localPatient?.nationalId && /^\d{13}$/.test(localPatient.nationalId)) return localPatient.nationalId;
+  const {data,error}=await db.functions.invoke("patient-identity",{body:{action:"reveal",patientId}});
+  if(error)throw error;
+  if(data?.error)throw new Error(data.error);
+  if(!data?.found||!data.patient)throw new Error("ไม่พบข้อมูลเลขบัตรประชาชน");
+  const nationalId=String(data.patient.nationalId||"");
+  if(!validateThaiId(nationalId))throw new Error("ไม่สามารถอ่านเลขบัตรประชาชนเต็มได้");
+  if(localPatient)localPatient.nationalId=nationalId;
+  return nationalId;
+}
 async function openPatientDetails(patientId) {
   const patient=state.patients.find((item)=>item.id===patientId);
   if(!patient)return;
@@ -820,6 +832,10 @@ async function openPatientDetails(patientId) {
       const result=await db.from("screenings").select("id,registration_id,checked_at,weight_kg,height_cm,bmi,waist_cm,systolic_mmhg,diastolic_mmhg,glucose_mg_dl,fasting_status,notes").in("registration_id",registrations.map((item)=>item.id)).order("checked_at",{ascending:false}).limit(60);
       if(result.error)throw result.error;
       screenings=result.data||[];
+    }
+    let fullNationalId=patient.nationalId||null;
+    if(!fullNationalId){
+      try{fullNationalId=await fetchPatientNationalId(patientId);}catch(_error){/* Keep the masked value when this role cannot reveal it. */}
     }
     const address=patient.address&&typeof patient.address==="object"?patient.address:{raw:String(patient.address||""),postal_code:""};
     const age=patient.date_of_birth?Math.floor((Date.now()-new Date(patient.date_of_birth).getTime())/31557600000):null;
@@ -843,7 +859,7 @@ async function openPatientDetails(patientId) {
     }).join(""):"<div class='empty-state'>ยังไม่มีประวัติการลงทะเบียน</div>";
     $("#patient-detail-content",backdrop).innerHTML=
       "<div class='grid two-col'><div class='card' style='box-shadow:none'><div class='small-text'>ชื่อ-นามสกุล</div><strong>"+esc(patient.first_name+" "+patient.last_name)+"</strong>"+
-      "<div class='divider'></div><div class='small-text'>เลขประจำตัวประชาชน</div><strong>•••••••••"+esc(patient.national_id_last4||"----")+"</strong>"+
+      "<div class='divider'></div><div class='small-text'>เลขประจำตัวประชาชน</div><strong>"+esc(fullNationalId||("•••••••••"+(patient.national_id_last4||"----")))+"</strong>"+
       "<div class='divider'></div><div class='small-text'>วันเกิด / อายุ</div><strong>"+fmtDate(patient.date_of_birth)+" · "+(age===null?"—":age+" ปี")+"</strong>"+
       "<div class='divider'></div><div class='small-text'>เพศ / เบอร์โทรศัพท์</div><strong>"+esc(({female:"หญิง",male:"ชาย",other:"อื่น ๆ",unspecified:"ไม่ระบุ"})[patient.sex]||"ไม่ระบุ")+" · "+esc(patient.phone||"—")+"</strong></div>"+
       "<div class='card' style='box-shadow:none'><div class='small-text'>ที่อยู่</div><strong>"+esc(address.raw||"—")+"</strong><div class='small-text'>รหัสไปรษณีย์: "+esc(address.postal_code||"—")+"</div><div class='divider'></div><div class='small-text'>วันที่เพิ่มข้อมูล</div><strong>"+fmtDate(patient.created_at)+"</strong></div></div>"+
@@ -855,9 +871,13 @@ async function openPatientDetails(patientId) {
     $("#patient-detail-content",backdrop).innerHTML="<div class='notice warn'>โหลดข้อมูลไม่สำเร็จ: "+esc(error.message||error)+"</div>";
   }
 }
-function openPatientEditor(patientId) {
+async function openPatientEditor(patientId) {
   const patient=state.patients.find((item)=>item.id===patientId);
   if(!patient)return;
+  let fullNationalId=patient.nationalId||null;
+  if(!fullNationalId){
+    try{fullNationalId=await fetchPatientNationalId(patientId);}catch(_error){/* Keep the masked value when this role cannot reveal it. */}
+  }
   const address=patient.address&&typeof patient.address==="object"?patient.address:{raw:String(patient.address||""),postal_code:""};
   const backdrop=document.createElement("div");
   backdrop.className="modal-backdrop";
@@ -865,7 +885,7 @@ function openPatientEditor(patientId) {
     "<form id='patient-edit-form' class='stack'><div class='notice'>แก้ไขข้อมูลทั่วไปได้ เลขประจำตัวประชาชนถูกเข้ารหัสและไม่สามารถแก้ไขจากแบบฟอร์มนี้ได้</div>"+
     "<div class='form-grid'><div class='field'><label>ชื่อ *</label><input name='first_name' required maxlength='120' value='"+esc(patient.first_name)+"'></div><div class='field'><label>นามสกุล *</label><input name='last_name' required maxlength='120' value='"+esc(patient.last_name)+"'></div>"+
     "<div class='field'><label>วันเกิด</label><input name='date_of_birth' type='date' value='"+esc(patient.date_of_birth||"")+"'></div><div class='field'><label>เพศ</label><select name='sex'><option value='unspecified'>ไม่ระบุ</option><option value='female'>หญิง</option><option value='male'>ชาย</option><option value='other'>อื่น ๆ</option></select></div>"+
-    "<div class='field'><label>เบอร์โทรศัพท์</label><input name='phone' maxlength='30' value='"+esc(patient.phone||"")+"' placeholder='เบอร์โทรศัพท์'></div><div class='field'><label>เลขบัตร (4 หลักท้าย)</label><input value='•••••••••"+esc(patient.national_id_last4||"----")+"' disabled></div></div>"+
+    "<div class='field'><label>เบอร์โทรศัพท์</label><input name='phone' maxlength='30' value='"+esc(patient.phone||"")+"' placeholder='เบอร์โทรศัพท์'></div><div class='field'><label>เลขประจำตัวประชาชน</label><input value='"+esc(fullNationalId||("•••••••••"+(patient.national_id_last4||"----")))+"' disabled></div></div>"+
     "<div class='field'><label>ที่อยู่</label><textarea name='address_raw'>"+esc(address.raw||"")+"</textarea></div><div class='field'><label>รหัสไปรษณีย์</label><input name='postal_code' maxlength='10' value='"+esc(address.postal_code||"")+"' /></div>"+
     "<div class='form-actions'><button type='button' class='btn secondary' id='patient-edit-cancel'>ยกเลิก</button><button type='submit' class='btn primary'>บันทึกการแก้ไข</button></div></form></div>";
   document.body.appendChild(backdrop);attachPatientModal(backdrop);
@@ -900,8 +920,12 @@ async function printPatientRecord(patientId) {
     const result=await db.from("registrations").select("id,registered_at,status,outreach_events(title,event_date,location)").eq("patient_id",patientId).order("registered_at",{ascending:false}).limit(1);
     if(result.error)throw result.error;
     const registration=result.data?.[0]||null;
+    let fullNationalId=patient.nationalId||null;
+    if(!fullNationalId){
+      try{fullNationalId=await fetchPatientNationalId(patientId);}catch(_error){/* Print may continue with the masked ID if reveal is not permitted. */}
+    }
     state.currentPrint={
-      patient:{...patient,nationalId:patient.nationalId||null,national_id_last4:patient.national_id_last4},
+      patient:{...patient,nationalId:fullNationalId,national_id_last4:patient.national_id_last4},
       registration,event:registration?.outreach_events||null,queued:false,fromPatient:true
     };
     await renderPrintPage();
@@ -925,10 +949,13 @@ async function renderPatients() {
     const digits=query.replace(/\D/g,"");
     let rows=state.patients.filter((p)=>(p.first_name+" "+p.last_name+" "+(p.national_id_last4||"")).toLowerCase().includes(q));
     if(searchMatch&&searchMatch.nationalId&&digits===searchMatch.nationalId&&!rows.some((p)=>p.id===searchMatch.id))rows=[searchMatch,...rows];
-    $("#patients-body").innerHTML=rows.length?rows.map((p)=>
-      "<tr><td><strong>"+esc(p.first_name+" "+p.last_name)+"</strong></td><td>•••••••••"+esc(p.national_id_last4||"----")+"</td><td>"+fmtDate(p.date_of_birth)+"</td><td>"+esc(({female:"หญิง",male:"ชาย",other:"อื่น ๆ",unspecified:"ไม่ระบุ"})[p.sex]||"ไม่ระบุ")+"</td><td>"+esc(p.phone||"—")+"</td>"+
-      "<td><div class='button-row' style='gap:5px'><button class='btn secondary small' data-patient-action='view' data-patient-id='"+p.id+"'>ดูข้อมูล</button><button class='btn secondary small' data-patient-action='edit' data-patient-id='"+p.id+"'>แก้ไข</button><button class='btn primary small' data-patient-action='print' data-patient-id='"+p.id+"'>พิมพ์</button></div></td></tr>"
-    ).join(""):"<tr><td colspan='6' class='empty-state'>ไม่พบข้อมูล</td></tr>";
+    $("#patients-body").innerHTML=rows.length?rows.map((p)=>{
+      const nationalIdCell=p.nationalId&&!p.hideNationalId
+        ? "<span>"+esc(p.nationalId)+"</span> <button class='btn secondary small' data-patient-action='hide-id' data-patient-id='"+p.id+"'>ซ่อน</button>"
+        : "<span>•••••••••"+esc(p.national_id_last4||"----")+"</span> <button class='btn secondary small' data-patient-action='reveal-id' data-patient-id='"+p.id+"'>แสดงเต็ม</button>";
+      return "<tr><td><strong>"+esc(p.first_name+" "+p.last_name)+"</strong></td><td>"+nationalIdCell+"</td><td>"+fmtDate(p.date_of_birth)+"</td><td>"+esc(({female:"หญิง",male:"ชาย",other:"อื่น ๆ",unspecified:"ไม่ระบุ"})[p.sex]||"ไม่ระบุ")+"</td><td>"+esc(p.phone||"—")+"</td>"+
+      "<td><div class='button-row' style='gap:5px'><button class='btn secondary small' data-patient-action='view' data-patient-id='"+p.id+"'>ดูข้อมูล</button><button class='btn secondary small' data-patient-action='edit' data-patient-id='"+p.id+"'>แก้ไข</button><button class='btn primary small' data-patient-action='print' data-patient-id='"+p.id+"'>พิมพ์</button></div></td></tr>";
+    }).join(""):"<tr><td colspan='6' class='empty-state'>ไม่พบข้อมูล</td></tr>";
   };
   draw();
   $("#patient-search").oninput=(event)=>{
@@ -968,9 +995,29 @@ async function renderPatients() {
     const button=event.target.closest("[data-patient-action]");
     if(!button)return;
     const patientId=button.dataset.patientId;
-    if(button.dataset.patientAction==="view")await openPatientDetails(patientId);
-    if(button.dataset.patientAction==="edit")openPatientEditor(patientId);
-    if(button.dataset.patientAction==="print")await printPatientRecord(patientId);
+    const action=button.dataset.patientAction;
+    if(action==="reveal-id"){
+      button.disabled=true;button.textContent="กำลังโหลด...";
+      try{
+        await fetchPatientNationalId(patientId);
+        const patient=state.patients.find((item)=>item.id===patientId);
+        if(patient)patient.hideNationalId=false;
+        draw(state.patientSearchQuery);
+      }catch(error){
+        button.disabled=false;button.textContent="แสดงเต็ม";
+        toast("แสดงเลขบัตรไม่สำเร็จ: "+(error.message||error),"error");
+      }
+      return;
+    }
+    if(action==="hide-id"){
+      const patient=state.patients.find((item)=>item.id===patientId);
+      if(patient)patient.hideNationalId=true;
+      draw(state.patientSearchQuery);
+      return;
+    }
+    if(action==="view")await openPatientDetails(patientId);
+    if(action==="edit")await openPatientEditor(patientId);
+    if(action==="print")await printPatientRecord(patientId);
   };
   $("#add-patient").onclick=()=>setView("register");
 }
