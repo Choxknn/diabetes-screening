@@ -913,16 +913,16 @@ async function renderTemplates() {
     }
   }
   container.innerHTML=`
-    <div class="page-head"><div><h1>ออกแบบเอกสาร</h1><p>อัปโหลดแบบฟอร์มและลากกรอบข้อมูลไปยังตำแหน่งที่ต้องการสำหรับการพิมพ์</p></div><div class="button-row"><button class="btn secondary" id="new-template">＋ แบบฟอร์มใหม่</button><button class="btn primary" id="save-template">บันทึกแบบฟอร์ม</button></div></div>
+    <div class="page-head"><div><h1>ออกแบบเอกสาร</h1><p>อัปโหลดแบบฟอร์มและลากกรอบข้อมูลไปยังตำแหน่งที่ต้องการสำหรับการพิมพ์</p></div><div class="button-row"><button class="btn secondary" id="sample-template">แบบฟอร์มตัวอย่าง</button><button class="btn secondary" id="new-template">＋ แบบฟอร์มใหม่</button><button class="btn primary" id="save-template">บันทึกแบบฟอร์ม</button></div></div>
     <div class="template-layout">
       <div class="card"><h3 class="section-title">เครื่องมือ</h3><div class="tool-list">
         ${fieldOptions.map(([key,label])=>"<button class='tool-item' data-add-field='"+key+"'>＋ "+label+"</button>").join("")}
       </div><div class="divider"></div><div class="field"><label>ชื่อแบบฟอร์ม</label><input id="template-name" value="${esc(state.currentTemplate.name)}"></div>
         <div class="field" style="margin-top:9px"><label>พื้นหลังกระดาษ PDF / รูปภาพ</label><input type="file" id="template-file" accept="application/pdf,image/png,image/jpeg"></div>
         <div class="small-text">รองรับ PDF, PNG และ JPG · เก็บไฟล์ใน Private Storage</div>
-        <div class="divider"></div><div class="field"><label>ขนาดกระดาษ</label><select id="template-size"><option value="A4">A4</option></select></div>
+        <div class="divider"></div><div class="field"><label>ขนาดกระดาษ</label><select id="template-size"><option value="A4">A4 · 210 × 297 mm</option><option value="A5">A5 · 148 × 210 mm</option><option value="A6">A6 · 105 × 148 mm</option></select></div>
       </div>
-      <div class="card"><div class="row space-between" style="margin-bottom:10px"><strong style="font-size:12px">พื้นที่จัดวาง A4</strong><span class="small-text">ลากกรอบเพื่อย้ายตำแหน่ง</span></div>
+      <div class="card"><div class="row space-between" style="margin-bottom:10px"><strong style="font-size:12px">พื้นที่จัดวางแบบฟอร์ม</strong><span class="small-text">ลากกรอบเพื่อย้ายตำแหน่ง</span></div>
         <div class="paper-stage"><div class="paper" id="template-paper"><div class="empty-state">เพิ่มกรอบจากเครื่องมือด้านซ้าย</div></div></div>
       </div>
       <div class="card"><h3 class="section-title">คุณสมบัติกรอบ</h3><div id="element-properties" class="template-props"><div class="small-text">เลือกกรอบบนกระดาษเพื่อแก้ไขตำแหน่ง</div></div><div class="divider"></div>
@@ -930,16 +930,51 @@ async function renderTemplates() {
       </div>
     </div>`;
   drawTemplate();
-  $$("[data-add-field]").forEach((button)=>button.onclick=()=>addTemplateField(button.dataset.addField));
+  $("#template-size").value=state.currentTemplate.paper_size||"A4";
+  $("[data-add-field]").forEach((button)=>button.onclick=()=>addTemplateField(button.dataset.addField));
   $("#new-template").onclick=()=>{state.currentTemplate={id:null,name:"แบบฟอร์มใหม่",paper_size:"A4",orientation:"portrait",page_width_mm:210,page_height_mm:297,elements:[],background_storage_path:null,print_preferences:{}};state.templateElements=[];state.templateBackgroundUrl=null;state.templateBackgroundPath=null;state.templateBackgroundType=null;state.templateCanvasData=null;renderTemplates();};
+  $("#sample-template").onclick=loadSampleTemplate;
+  $("#template-size").onchange=()=>{
+    const dimensions=getPaperDimensions($("#template-size").value,state.currentTemplate.orientation||"portrait");
+    state.currentTemplate.paper_size=$("#template-size").value;
+    state.currentTemplate.page_width_mm=dimensions.width;
+    state.currentTemplate.page_height_mm=dimensions.height;
+    state.templateElements=state.templateElements.map((item)=>({...item,x:Math.min(item.x,Math.max(0,dimensions.width-item.w)),y:Math.min(item.y,Math.max(0,dimensions.height-item.h)),w:Math.min(item.w,dimensions.width),h:Math.min(item.h,dimensions.height)}));
+    drawTemplate();renderElementProperties();
+  };
   $("#save-template").onclick=saveTemplate;
   $("#template-name").onchange=()=>state.currentTemplate.name=$("#template-name").value.trim()||"แบบฟอร์มไม่มีชื่อ";
   $("#template-file").onchange=uploadTemplateBackground;
   $$("[data-template-id]").forEach((button)=>button.onclick=()=>{const item=templates.find((t)=>t.id===button.dataset.templateId);if(item){selectTemplate(item);renderTemplates();}});
   renderElementProperties();
 }
+function loadSampleTemplate() {
+  const make=(key,label,x,y,w,h,fontSize=10,show_label=false)=>({id:crypto.randomUUID(),key,label,x,y,w,h,fontSize,show_label});
+  state.currentTemplate={id:null,name:"ตัวอย่างแบบฟอร์มตรวจคัดกรองเบาหวาน",paper_size:"A4",orientation:"portrait",page_width_mm:210,page_height_mm:297,elements:[],background_storage_path:null,print_preferences:{}};
+  state.templateElements=[
+    make("custom_text","ใบบันทึกข้อมูลผู้รับบริการ",10,8,190,12,18),
+    make("custom_text","แบบบันทึกข้อมูลผู้รับบริการ · ตรวจคัดกรองเบาหวาน",10,22,190,7,10),
+    make("full_name","ชื่อ-นามสกุล",10,36,108,9,10,true),
+    make("national_id","เลขประจำตัวประชาชน",124,36,76,9,10,true),
+    make("date_of_birth","วันเกิด",10,48,58,9,10,true),
+    make("age","อายุ",72,48,42,9,10,true),
+    make("sex","เพศ",118,48,32,9,10,true),
+    make("phone","เบอร์โทรศัพท์",154,48,46,9,10,true),
+    make("address","ที่อยู่",10,60,190,12,10,true),
+    make("event_title","รอบออกหน่วย",10,74,120,9,10,true),
+    make("event_date","วันที่ออกหน่วย",136,74,64,9,10,true),
+    make("screening_table","ตารางตรวจคัดกรอง",10,90,190,95,8,false),
+    make("custom_text","ลงชื่อผู้รับบริการ ........................................................",10,218,92,10,10),
+    make("custom_text","ลงชื่อเจ้าหน้าที่ ........................................................",110,218,90,10,10)
+  ];
+  state.selectedElementId=null;state.templateBackgroundUrl=null;state.templateBackgroundPath=null;state.templateBackgroundType=null;state.templateCanvasData=null;
+  renderTemplates();toast("โหลดแบบฟอร์มตัวอย่างแล้ว สามารถลากและแก้ไขได้ ก่อนกดบันทึกแบบฟอร์ม","success");
+}
 function selectTemplate(template) {
   state.currentTemplate=structuredClone(template);
+  const dimensions=getPaperDimensions(state.currentTemplate.paper_size||"A4",state.currentTemplate.orientation||"portrait");
+  state.currentTemplate.page_width_mm=Number(state.currentTemplate.page_width_mm)||dimensions.width;
+  state.currentTemplate.page_height_mm=Number(state.currentTemplate.page_height_mm)||dimensions.height;
   state.templateElements=structuredClone(template.elements||[]);
   state.selectedElementId=null;
   state.templateBackgroundUrl=null;
@@ -948,12 +983,15 @@ function selectTemplate(template) {
 }
 function addTemplateField(key) {
   const option=fieldOptions.find((item)=>item[0]===key);
-  const element={id:crypto.randomUUID(),key,label:option?.[1]||key,x:10,y:10+state.templateElements.length*9,w:key==="full_name"?70:48,h:8,fontSize:11};
+  const dimensions=templateDimensions();
+  const element={id:crypto.randomUUID(),key,label:option?.[1]||key,x:10,y:10+state.templateElements.length*9,w:key==="screening_table"?Math.max(40,dimensions.width-20):key==="full_name"?70:48,h:key==="screening_table"?90:8,fontSize:key==="screening_table"?8:11,show_label:false};
   state.templateElements.push(element);state.selectedElementId=element.id;drawTemplate();renderElementProperties();
 }
 function drawTemplate() {
   const paper=$("#template-paper"); if(!paper)return;
-  paper.innerHTML="<div class='small-text' style='position:absolute;left:8px;top:5px;color:#9aabb8;pointer-events:none'>A4 · 210 × 297 mm</div>"+state.templateElements.map((el)=>"<div class='paper-element "+(el.id===state.selectedElementId?"selected":"")+"' data-element-id='"+el.id+"' style='left:"+(el.x/210*100)+"%;top:"+(el.y/297*100)+"%;width:"+(el.w/210*100)+"%;height:"+(el.h/297*100)+"%;font-size:"+Math.max(8,el.fontSize||11)+"px'>"+esc(el.label)+"<span class='handle' title='ลากเพื่อปรับขนาด'></span></div>").join("");
+  const dimensions=templateDimensions();
+  paper.style.aspectRatio=dimensions.width+" / "+dimensions.height;
+  paper.innerHTML="<div class='small-text' style='position:absolute;left:8px;top:5px;color:#9aabb8;pointer-events:none'>"+(state.currentTemplate.paper_size||"A4")+" · "+dimensions.width+" × "+dimensions.height+" mm</div>"+state.templateElements.map((el)=>"<div class='paper-element "+(el.id===state.selectedElementId?"selected":"")+"' data-element-id='"+el.id+"' style='left:"+(el.x/dimensions.width*100)+"%;top:"+(el.y/dimensions.height*100)+"%;width:"+(el.w/dimensions.width*100)+"%;height:"+(el.h/dimensions.height*100)+"%;font-size:"+Math.max(8,el.fontSize||11)+"px'>"+esc(el.label)+"<span class='handle' title='ลากเพื่อปรับขนาด'></span></div>").join("");
   paper.style.backgroundImage=state.templateBackgroundUrl && state.templateBackgroundType!=="application/pdf" ? "url('"+state.templateBackgroundUrl+"')" : "none";
   $$(".paper-element",paper).forEach((node)=>{
     node.addEventListener("pointerdown",(event)=>{
@@ -968,19 +1006,19 @@ function drawTemplate() {
       const startLeft=el.x,startTop=el.y,startWidth=el.w,startHeight=el.h;
       target.setPointerCapture?.(event.pointerId);
       const move=(moveEvent)=>{
-        const dx=(moveEvent.clientX-startX)/rect.width*210;
-        const dy=(moveEvent.clientY-startY)/rect.height*297;
+        const dx=(moveEvent.clientX-startX)/rect.width*dimensions.width;
+        const dy=(moveEvent.clientY-startY)/rect.height*dimensions.height;
         if(resize){
-          el.w=Math.max(5,Math.min(210-startLeft,startWidth+dx));
-          el.h=Math.max(4,Math.min(297-startTop,startHeight+dy));
-          target.style.width=(el.w/210*100)+"%";
-          target.style.height=(el.h/297*100)+"%";
+          el.w=Math.max(5,Math.min(dimensions.width-startLeft,startWidth+dx));
+          el.h=Math.max(4,Math.min(dimensions.height-startTop,startHeight+dy));
+          target.style.width=(el.w/dimensions.width*100)+"%";
+          target.style.height=(el.h/dimensions.height*100)+"%";
           const w=$("#prop-w"),h=$("#prop-h");
           if(w)w.value=el.w.toFixed(1);if(h)h.value=el.h.toFixed(1);
         }else{
-          el.x=Math.max(0,Math.min(210-el.w,startLeft+dx));
-          el.y=Math.max(0,Math.min(297-el.h,startTop+dy));
-          target.style.left=(el.x/210*100)+"%";target.style.top=(el.y/297*100)+"%";
+          el.x=Math.max(0,Math.min(dimensions.width-el.w,startLeft+dx));
+          el.y=Math.max(0,Math.min(dimensions.height-el.h,startTop+dy));
+          target.style.left=(el.x/dimensions.width*100)+"%";target.style.top=(el.y/dimensions.height*100)+"%";
           const x=$("#prop-x"),y=$("#prop-y");
           if(x)x.value=el.x.toFixed(1);if(y)y.value=el.y.toFixed(1);
         }
@@ -998,15 +1036,18 @@ function renderElementProperties() {
   const box=$("#element-properties");if(!box)return;
   const el=state.templateElements.find((item)=>item.id===state.selectedElementId);
   if(!el){box.innerHTML="<div class='small-text'>เลือกกรอบบนกระดาษเพื่อแก้ไขตำแหน่งและขนาด</div>";return;}
+  const dimensions=templateDimensions();
   box.innerHTML=`
-    <div class="field"><label>ชื่อกรอบ</label><input id="prop-label" value="${esc(el.label)}"></div>
+    <div class="field"><label>ชื่อกรอบ / ข้อความอิสระ</label><input id="prop-label" value="${esc(el.label)}"></div>
     <div class="field"><label>เชื่อมกับข้อมูล</label><select id="prop-key">${fieldOptions.map(([key,label])=>"<option value='"+key+"' "+(el.key===key?"selected":"")+">"+label+"</option>").join("")}</select></div>
-    <div class="form-grid"><div class="field"><label>X (mm)</label><input id="prop-x" type="number" step=".5" value="${el.x.toFixed(1)}"></div><div class="field"><label>Y (mm)</label><input id="prop-y" type="number" step=".5" value="${el.y.toFixed(1)}"></div>
-    <div class="field"><label>กว้าง (mm)</label><input id="prop-w" type="number" min="5" max="210" step=".5" value="${el.w}"></div><div class="field"><label>สูง (mm)</label><input id="prop-h" type="number" min="4" max="297" step=".5" value="${el.h}"></div></div>
+    <label class="checkbox-row"><input id="prop-show-label" type="checkbox" ${el.show_label?"checked":""}> แสดงชื่อข้อมูลกำกับ</label>
+    <div class="form-grid"><div class="field"><label>X (mm)</label><input id="prop-x" type="number" min="0" max="${dimensions.width}" step=".5" value="${el.x.toFixed(1)}"></div><div class="field"><label>Y (mm)</label><input id="prop-y" type="number" min="0" max="${dimensions.height}" step=".5" value="${el.y.toFixed(1)}"></div>
+    <div class="field"><label>กว้าง (mm)</label><input id="prop-w" type="number" min="5" max="${dimensions.width}" step=".5" value="${el.w}"></div><div class="field"><label>สูง (mm)</label><input id="prop-h" type="number" min="4" max="${dimensions.height}" step=".5" value="${el.h}"></div></div>
     <div class="field"><label>ขนาดตัวอักษร (pt)</label><input id="prop-font" type="number" min="6" max="32" value="${el.fontSize||11}"></div>
     <button class="btn danger small" id="delete-element">ลบกรอบนี้</button>`;
   const bind=(id,key,convert=(value)=>value)=>$("#"+id).addEventListener("change",(event)=>{el[key]=convert(event.target.value);drawTemplate();});
   bind("prop-label","label");bind("prop-key","key");bind("prop-x","x",Number);bind("prop-y","y",Number);bind("prop-w","w",Number);bind("prop-h","h",Number);bind("prop-font","fontSize",Number);
+  $("#prop-show-label").onchange=()=>{el.show_label=$("#prop-show-label").checked;};
   $("#delete-element").onclick=()=>{state.templateElements=state.templateElements.filter((item)=>item.id!==el.id);state.selectedElementId=null;drawTemplate();renderElementProperties();};
 }
 async function uploadTemplateBackground(event) {
@@ -1039,7 +1080,7 @@ async function saveTemplate() {
   if(!navigator.onLine){toast("บันทึกแม่แบบต้องเชื่อมต่ออินเทอร์เน็ต","error");return;}
   const record={
     name:$("#template-name")?.value.trim()||state.currentTemplate.name||"แบบฟอร์ม",
-    paper_size:"A4",orientation:"portrait",page_width_mm:210,page_height_mm:297,
+    paper_size:state.currentTemplate.paper_size||"A4",orientation:state.currentTemplate.orientation||"portrait",page_width_mm:templateDimensions().width,page_height_mm:templateDimensions().height,
     background_storage_path:state.templateBackgroundPath||state.currentTemplate.background_storage_path||null,
     elements:state.templateElements,print_preferences:state.currentTemplate.print_preferences||{},
     created_by:state.user.id,updated_at:new Date().toISOString()
