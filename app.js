@@ -1,0 +1,813 @@
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+const cfg = window.SCREENCARE_CONFIG || {};
+if (!cfg.supabaseUrl || !cfg.supabasePublishableKey) {
+  document.querySelector("#app").innerHTML = "<div class='auth-wrap'><div class='auth-card'>ไม่พบการตั้งค่า Supabase ใน config.js</div></div>";
+  throw new Error("ScreenCare configuration is missing");
+}
+const db = createClient(cfg.supabaseUrl, cfg.supabasePublishableKey, {
+  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
+});
+const app = document.querySelector("#app");
+const toastRegion = document.querySelector("#toast-region");
+const $ = (selector, root=document) => root.querySelector(selector);
+const $$ = (selector, root=document) => Array.from(root.querySelectorAll(selector));
+const state = {
+  user: null, profile: null, view: "dashboard", events: [], patients: [],
+  printPrefs: {
+    personal_fields: ["first_name","last_name","date_of_birth","sex","national_id_last4","phone","address"],
+    include_latest_screening: false, leave_current_values_blank: true, copies: 1
+  },
+  currentPrint: null, currentTemplate: null, selectedElementId: null,
+  templateElements: [], templateBackgroundUrl: null, templateBackgroundType: null,
+  templateBackgroundPath: null, templateCanvasData: null
+};
+const personalFields = [
+  ["first_name","ชื่อ"],["last_name","นามสกุล"],["national_id","เลขประจำตัวประชาชน"],
+  ["date_of_birth","วันเกิด"],["sex","เพศ"],["phone","เบอร์โทรศัพท์"],["address","ที่อยู่"]
+];
+const screeningLabels = {
+  weight_kg:"น้ำหนัก (kg)", height_cm:"ส่วนสูง (cm)", bmi:"BMI",
+  waist_cm:"รอบเอว (cm)", systolic_mmhg:"ความดันตัวบน (mmHg)",
+  diastolic_mmhg:"ความดันตัวล่าง (mmHg)", glucose_mg_dl:"น้ำตาลในเลือด (mg/dL)",
+  fasting_status:"การงดอาหาร"
+};
+const fieldOptions = [
+  ["full_name","ชื่อ-นามสกุล"],["first_name","ชื่อ"],["last_name","นามสกุล"],
+  ["national_id_last4","เลขบัตร 4 หลักท้าย"],["date_of_birth","วันเกิด"],["age","อายุ"],
+  ["phone","เบอร์โทรศัพท์"],["address","ที่อยู่"],["last_weight","น้ำหนักครั้งล่าสุด"],
+  ["last_glucose","น้ำตาลครั้งล่าสุด"],["last_bp","ความดันครั้งล่าสุด"],["current_blank","ช่องเขียนผลปีนี้"]
+];
+const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
+  "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
+}[char]));
+const fmtDate = (value) => value ? new Date(value + (String(value).length===10 ? "T00:00:00" : "")).toLocaleDateString("th-TH",{year:"numeric",month:"short",day:"numeric"}) : "—";
+const isStaff = () => state.profile && state.profile.is_active && ["owner","admin","registrar","screener"].includes(state.profile.role);
+const canAdmin = () => state.profile && state.profile.is_active && ["owner","admin"].includes(state.profile.role);
+
+function toast(message, type="info") {
+  const item = document.createElement("div");
+  item.className = "toast";
+  item.textContent = message;
+  if (type === "error") item.style.background = "#8e3030";
+  if (type === "success") item.style.background = "#17674f";
+  toastRegion.appendChild(item);
+  setTimeout(() => item.remove(), 3600);
+}
+function updateConnection() {
+  const pill = $("#connection-pill");
+  if (!pill) return;
+  pill.classList.toggle("offline", !navigator.onLine);
+  pill.innerHTML = "<span class='connection-dot'></span>" + (navigator.onLine ? "ออนไลน์" : "ออฟไลน์");
+  const pending = $("#pending-count");
+  if (pending) pending.textContent = String(window.__scPending || 0);
+}
+function showAuth(message="") {
+  app.innerHTML = `
+    <section class="auth-wrap">
+      <div class="auth-card">
+        <div class="brand-row"><div class="brand-mark">S</div><div><h1>ScreenCare</h1><p>Diabetes Screening Registration</p></div></div>
+        <h2>เข้าสู่ระบบเจ้าหน้าที่</h2>
+        <p>ระบบลงทะเบียนและจัดการข้อมูลออกหน่วยตรวจคัดกรองเบาหวาน</p>
+        ${message ? "<div class='notice warn' style='margin-bottom:15px'>" + esc(message) + "</div>" : ""}
+        <form id="login-form" class="stack">
+          <div class="field"><label for="login-email">อีเมล</label><input id="login-email" type="email" autocomplete="username" required placeholder="name@example.com"></div>
+          <div class="field"><label for="login-password">รหัสผ่าน</label><input id="login-password" type="password" autocomplete="current-password" required placeholder="รหัสผ่าน"></div>
+          <button class="btn primary full" type="submit">เข้าสู่ระบบ</button>
+        </form>
+        <div class="divider"></div>
+        <div class="small-text">บัญชีผู้ใช้ต้องได้รับการสร้างและอนุมัติโดยผู้ดูแลระบบก่อนใช้งาน ไม่มีการเปิดสมัครสมาชิกสาธารณะ</div>
+      </div>
+    </section>`;
+  $("#login-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const button = $("button[type=submit]", event.currentTarget);
+    button.disabled = true; button.textContent = "กำลังเข้าสู่ระบบ...";
+    const email = $("#login-email").value.trim();
+    const password = $("#login-password").value;
+    const { data, error } = await db.auth.signInWithPassword({ email, password });
+    if (error) {
+      button.disabled = false; button.textContent = "เข้าสู่ระบบ";
+      toast("เข้าสู่ระบบไม่สำเร็จ: " + error.message, "error");
+      return;
+    }
+    await loadProfile(data.user);
+  });
+}
+function renderShell() {
+  const menu = [
+    ["dashboard","▦","ภาพรวม"],
+    ["events","▣","รอบออกหน่วย"],
+    ["register","＋","ลงทะเบียน"],
+    ["patients","♙","ผู้รับบริการ"],
+    ["screening","✚","บันทึกผลตรวจ"],
+    ["templates","▤","ออกแบบเอกสาร"],
+    ["reports","▥","รายงาน"],
+    ["settings","⚙","ตั้งค่าระบบ"]
+  ];
+  app.innerHTML = `
+    <div class="app-shell">
+      <aside class="sidebar">
+        <div class="sidebar-brand"><div class="brand-mark">S</div><div><strong>ScreenCare</strong><small>Diabetes Screening</small></div></div>
+        <div class="nav-caption">WORKSPACE</div>
+        <nav class="nav-list" id="nav-list">
+          ${menu.map(([id,icon,label]) => "<button class='nav-btn' data-view='"+id+"'><span class='nav-icon'>"+icon+"</span><span>"+label+"</span></button>").join("")}
+        </nav>
+        <div class="sidebar-bottom"><div class="staff-row"><div class="avatar" id="staff-avatar">S</div><div><strong id="staff-name">เจ้าหน้าที่</strong><small id="staff-role">—</small></div></div></div>
+      </aside>
+      <main class="main-area">
+        <header class="topbar">
+          <div><h2 id="page-title">ภาพรวม</h2><p>ระบบลงทะเบียนออกหน่วยตรวจคัดกรองเบาหวาน</p></div>
+          <div class="top-actions"><span id="connection-pill" class="connection-pill"><span class="connection-dot"></span>ออนไลน์</span><button class="btn secondary small" id="sync-now">↻ <span>ซิงก์</span> <span id="pending-count">0</span></button></div>
+        </header>
+        <section class="page" id="view-container"></section>
+      </main>
+    </div>`;
+  $("#nav-list").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-view]");
+    if (button) setView(button.dataset.view);
+  });
+  $("#sync-now").addEventListener("click", syncQueue);
+  $("#staff-name").textContent = state.profile.display_name || state.user.email || "เจ้าหน้าที่";
+  $("#staff-role").textContent = ({owner:"เจ้าของระบบ",admin:"ผู้ดูแลระบบ",registrar:"เจ้าหน้าที่ลงทะเบียน",screener:"เจ้าหน้าที่ตรวจ",viewer:"ผู้ใช้งาน"})[state.profile.role] || state.profile.role;
+  $("#staff-avatar").textContent = (state.profile.display_name || state.user.email || "S").slice(0,1).toUpperCase();
+  updateConnection();
+}
+async function loadProfile(user) {
+  state.user = user;
+  const { data, error } = await db.from("profiles").select("id,display_name,role,is_active").eq("id",user.id).single();
+  if (error || !data) {
+    await db.auth.signOut();
+    showAuth("ไม่พบบัญชีเจ้าหน้าที่ในระบบ กรุณาติดต่อผู้ดูแล");
+    return;
+  }
+  state.profile = data;
+  if (!data.is_active) {
+    await db.auth.signOut();
+    state.user = null; state.profile = null;
+    showAuth("บัญชีนี้ยังไม่ได้รับอนุมัติให้เข้าใช้งาน กรุณาติดต่อผู้ดูแลระบบ");
+    return;
+  }
+  renderShell();
+  await loadPrintPrefs();
+  await refreshEvents();
+  await setView("dashboard");
+  syncQueue();
+}
+async function setView(view) {
+  state.view = view;
+  $$(".nav-btn").forEach((button) => button.classList.toggle("active", button.dataset.view === view));
+  const titles = {dashboard:"ภาพรวม",events:"รอบออกหน่วย",register:"ลงทะเบียนผู้รับบริการ",patients:"ผู้รับบริการ",screening:"บันทึกผลตรวจ",templates:"ออกแบบเอกสาร",reports:"รายงาน",settings:"ตั้งค่าระบบ"};
+  $("#page-title").textContent = titles[view] || "ScreenCare";
+  const container = $("#view-container");
+  container.innerHTML = "<div class='card empty-state'>กำลังโหลดข้อมูล...</div>";
+  try {
+    if (view === "dashboard") await renderDashboard();
+    if (view === "events") await renderEvents();
+    if (view === "register") await renderRegister();
+    if (view === "patients") await renderPatients();
+    if (view === "screening") await renderScreening();
+    if (view === "templates") await renderTemplates();
+    if (view === "reports") await renderReports();
+    if (view === "settings") await renderSettings();
+  } catch (error) {
+    container.innerHTML = "<div class='notice warn'>โหลดข้อมูลไม่สำเร็จ: " + esc(error.message || error) + "</div>";
+  }
+}
+async function refreshEvents() {
+  if (!navigator.onLine) {
+    state.events = JSON.parse(localStorage.getItem("screencare-events-cache") || "[]");
+    return state.events;
+  }
+  const { data, error } = await db.from("outreach_events")
+    .select("id,title,event_date,location,organization_name,status,notes")
+    .order("event_date",{ascending:false}).limit(100);
+  if (error) throw error;
+  state.events = data || [];
+  localStorage.setItem("screencare-events-cache", JSON.stringify(state.events));
+  return state.events;
+}
+async function renderDashboard() {
+  const container = $("#view-container");
+  let eventCount=0, patientCount=0, registrationCount=0, screenedCount=0;
+  if (navigator.onLine) {
+    const counts = await Promise.all([
+      db.from("outreach_events").select("id",{count:"exact",head:true}),
+      db.from("patients").select("id",{count:"exact",head:true}),
+      db.from("registrations").select("id",{count:"exact",head:true}),
+      db.from("registrations").select("id",{count:"exact",head:true}).eq("status","screened")
+    ]);
+    eventCount=counts[0].count||0; patientCount=counts[1].count||0; registrationCount=counts[2].count||0; screenedCount=counts[3].count||0;
+  }
+  const recent = state.events.slice(0,5);
+  container.innerHTML = `
+    <div class="page-head"><div><h1>ภาพรวมการออกหน่วย</h1><p>ติดตามรอบตรวจ ผู้ลงทะเบียน และสถานะการตรวจในระบบ</p></div><div class="button-row"><button class="btn secondary" data-go="events">จัดการรอบตรวจ</button><button class="btn primary" data-go="register">＋ ลงทะเบียนใหม่</button></div></div>
+    <div class="grid stats-grid">
+      <div class="stat-card"><div><div class="label">รอบออกหน่วยทั้งหมด</div><div class="value">${eventCount}</div></div><div class="stat-icon">▣</div></div>
+      <div class="stat-card"><div><div class="label">ผู้รับบริการทั้งหมด</div><div class="value">${patientCount}</div></div><div class="stat-icon blue">♙</div></div>
+      <div class="stat-card"><div><div class="label">การลงทะเบียน</div><div class="value">${registrationCount}</div></div><div class="stat-icon amber">＋</div></div>
+      <div class="stat-card"><div><div class="label">ตรวจแล้ว</div><div class="value">${screenedCount}</div></div><div class="stat-icon purple">✓</div></div>
+    </div>
+    <div class="grid two-col">
+      <div class="card"><div class="row space-between"><h3 class="section-title">รอบออกหน่วยล่าสุด</h3><button class="btn ghost small" data-go="events">ดูทั้งหมด →</button></div>
+        ${recent.length ? "<div class='stack'>" + recent.map((event) => "<div class='row space-between' style='padding:10px 0;border-bottom:1px solid var(--line)'><div><strong style='font-size:12px'>"+esc(event.title)+"</strong><div class='small-text'>"+fmtDate(event.event_date)+" · "+esc(event.location||"ไม่ระบุสถานที่")+"</div></div><span class='badge "+(event.status==="open"?"success":event.status==="closed"?"":"warning")+"'>"+({planned:"วางแผน",open:"เปิดรับ",closed:"ปิดแล้ว",cancelled:"ยกเลิก"}[event.status]||event.status)+"</span></div>").join("") + "</div>" : "<div class='empty-state'>ยังไม่มีรอบออกหน่วย <br><button class='btn primary small' data-go='events'>＋ สร้างรอบแรก</button></div>"}
+      </div>
+      <div class="card"><h3 class="section-title">สถานะระบบ</h3>
+        <div class="stack">
+          <div class="row space-between"><span class="small-text">การเชื่อมต่อ</span><span class="badge ${navigator.onLine?"success":"warning"}">${navigator.onLine?"ออนไลน์":"ออฟไลน์"}</span></div>
+          <div class="row space-between"><span class="small-text">รายการรอซิงก์</span><strong id="dashboard-pending">กำลังตรวจสอบ</strong></div>
+          <div class="row space-between"><span class="small-text">สิทธิ์บัญชี</span><strong>${esc(state.profile.role)}</strong></div>
+          <div class="notice">เมื่ออินเทอร์เน็ตขาด ระบบจะเก็บรายการลงทะเบียนที่เข้ารหัสไว้ในอุปกรณ์ และส่งขึ้นฐานข้อมูลเมื่อกลับมาออนไลน์</div>
+        </div>
+      </div>
+    </div>`;
+  container.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-go]");
+    if (button) setView(button.dataset.go);
+  },{once:true});
+  updatePendingCount();
+}
+async function renderEvents() {
+  await refreshEvents();
+  const container=$("#view-container");
+  const canCreate=canAdmin();
+  container.innerHTML = `
+    <div class="page-head"><div><h1>รอบออกหน่วย</h1><p>สร้างกิจกรรมและกำหนดวันที่ สถานที่ และสถานะการรับลงทะเบียน</p></div>${canCreate?"<button class='btn primary' id='new-event-toggle'>＋ สร้างรอบออกหน่วย</button>":""}</div>
+    ${canCreate ? `<div class="card hide" id="new-event-card" style="margin-bottom:16px"><h3 class="section-title">สร้างรอบออกหน่วยใหม่</h3><form id="event-form">
+      <div class="form-grid"><div class="field"><label>ชื่อกิจกรรม *</label><input name="title" required maxlength="200" placeholder="เช่น ออกหน่วยตรวจคัดกรองเบาหวาน"></div>
+      <div class="field"><label>วันที่ออกหน่วย *</label><input name="event_date" type="date" required></div>
+      <div class="field"><label>สถานที่</label><input name="location" placeholder="สถานที่ออกหน่วย"></div>
+      <div class="field"><label>หน่วยงาน</label><input name="organization_name" placeholder="หน่วยงานผู้จัด"></div>
+      <div class="field"><label>สถานะ</label><select name="status"><option value="planned">วางแผน</option><option value="open">เปิดรับลงทะเบียน</option><option value="closed">ปิดรับลงทะเบียน</option></select></div></div>
+      <div class="form-actions"><button type="button" class="btn secondary" id="cancel-event">ยกเลิก</button><button class="btn primary" type="submit">บันทึกรอบออกหน่วย</button></div>
+    </form></div>` : ""}
+    <div class="card"><div class="row space-between" style="margin-bottom:14px"><h3 class="section-title" style="margin:0">รายการรอบออกหน่วย</h3><span class="small-text">${state.events.length} รายการ</span></div>
+      <div class="table-wrap"><table class="data-table"><thead><tr><th>กิจกรรม</th><th>วันที่</th><th>สถานที่</th><th>สถานะ</th><th></th></tr></thead><tbody>
+      ${state.events.length ? state.events.map((item)=>"<tr><td><strong>"+esc(item.title)+"</strong><div class='small-text'>"+esc(item.organization_name||"")+"</div></td><td>"+fmtDate(item.event_date)+"</td><td>"+esc(item.location||"—")+"</td><td><span class='badge "+(item.status==="open"?"success":item.status==="closed"?"":"warning")+"'>"+({planned:"วางแผน",open:"เปิดรับ",closed:"ปิดแล้ว",cancelled:"ยกเลิก"}[item.status]||item.status)+"</span></td><td><button class='btn secondary small' data-register-event='"+item.id+"'>ลงทะเบียน</button></td></tr>").join("") : "<tr><td colspan='5' class='empty-state'>ยังไม่มีรอบออกหน่วย</td></tr>"}
+      </tbody></table></div>
+    </div>`;
+  if (canCreate) {
+    $("#new-event-toggle").onclick=()=>$("#new-event-card").classList.toggle("hide");
+    $("#cancel-event").onclick=()=>$("#new-event-card").classList.add("hide");
+    $("#event-form").onsubmit=async(event)=>{
+      event.preventDefault();
+      const form=new FormData(event.currentTarget);
+      const values=Object.fromEntries(form.entries());
+      const {error}=await db.from("outreach_events").insert({...values,created_by:state.user.id});
+      if(error){toast("บันทึกไม่สำเร็จ: "+error.message,"error");return;}
+      toast("สร้างรอบออกหน่วยแล้ว","success"); await refreshEvents(); await renderEvents();
+    };
+  }
+  $$("[data-register-event]").forEach(button=>button.onclick=()=>{state.preselectedEvent=button.dataset.registerEvent;setView("register");});
+}
+function validateThaiId(id) {
+  if (!/^\d{13}$/.test(id)) return false;
+  const sum=id.slice(0,12).split("").reduce((total,digit,index)=>total+Number(digit)*(13-index),0);
+  return (11-(sum%11))%10===Number(id[12]);
+}
+function thDigits(text) {
+  const map={"๐":"0","๑":"1","๒":"2","๓":"3","๔":"4","๕":"5","๖":"6","๗":"7","๘":"8","๙":"9"};
+  return String(text||"").replace(/[๐-๙]/g,(d)=>map[d]||d);
+}
+async function renderRegister() {
+  await refreshEvents();
+  const openEvents=state.events.filter((event)=>event.status==="open" || event.status==="planned");
+  const chosen=state.preselectedEvent || openEvents.find((event)=>event.status==="open")?.id || "";
+  state.preselectedEvent=null;
+  $("#view-container").innerHTML = `
+    <div class="page-head"><div><h1>ลงทะเบียนผู้รับบริการ</h1><p>กรอกข้อมูลหรือใช้กล้องมือถืออ่านบัตรประชาชน ข้อมูลต้องได้รับการยืนยันจากเจ้าหน้าที่ก่อนบันทึก</p></div></div>
+    <div class="grid two-col">
+      <div class="card"><form id="registration-form" class="stack">
+        <div class="field"><label>เลือกรอบออกหน่วย *</label><select name="event_id" id="reg-event" required>${openEvents.map((event)=>"<option value='"+event.id+"' "+(chosen===event.id?"selected":"")+">"+esc(event.title)+" · "+fmtDate(event.event_date)+"</option>").join("")}</select></div>
+        <div class="divider"></div>
+        <div class="row space-between"><h3 class="section-title" style="margin:0">ข้อมูลจากบัตรประชาชน</h3><span class="badge info">OCR ภาษาไทย</span></div>
+        <div class="field"><label>เลขประจำตัวประชาชน 13 หลัก *</label><div class="id-entry"><input id="reg-national-id" inputmode="numeric" maxlength="13" autocomplete="off" required placeholder="กรอกเลข 13 หลัก"><button class="btn secondary" type="button" id="scan-open">▣ สแกนบัตร</button></div><span class="hint">เลขบัตรจะถูกส่งเข้าตัวกลางเพื่อเข้ารหัสและตรวจข้อมูลซ้ำ ไม่เก็บภาพบัตรโดยอัตโนมัติ</span></div>
+        <div class="form-grid"><div class="field"><label>ชื่อ *</label><input name="first_name" required maxlength="120"></div><div class="field"><label>นามสกุล *</label><input name="last_name" required maxlength="120"></div>
+        <div class="field"><label>วันเกิด</label><input name="date_of_birth" type="date"></div><div class="field"><label>เพศ</label><select name="sex"><option value="unspecified">ไม่ระบุ</option><option value="female">หญิง</option><option value="male">ชาย</option><option value="other">อื่น ๆ</option></select></div>
+        <div class="field"><label>เบอร์โทรศัพท์</label><input name="phone" inputmode="tel" maxlength="30"></div><div class="field"><label>รหัสไปรษณีย์</label><input name="postal_code" maxlength="10"></div></div>
+        <div class="field"><label>ที่อยู่</label><textarea name="address_text" placeholder="บ้านเลขที่ หมู่ ถนน ตำบล อำเภอ จังหวัด"></textarea></div>
+        <label class="checkbox-row"><input type="checkbox" name="consent" required> ผู้รับบริการได้รับแจ้งวัตถุประสงค์และยินยอมให้เก็บข้อมูลเพื่อการคัดกรองสุขภาพ *</label>
+        <div class="notice warn">กรุณาตรวจสอบชื่อ เลขบัตร และวันเกิดจากบัตรจริงทุกครั้งก่อนยืนยัน เลขประจำตัวประชาชนเป็นข้อมูลอ่อนไหว</div>
+        <div class="form-actions"><button type="reset" class="btn secondary">ล้างข้อมูล</button><button type="submit" class="btn primary">บันทึกและไปหน้าพิมพ์ →</button></div>
+      </form></div>
+      <div class="stack">
+        <div class="card"><h3 class="section-title">วิธีสแกนด้วยมือถืออีกเครื่อง</h3>
+          <div class="scan-box"><div class="scan-icon">▣</div><strong>เปิดกล้องบนอุปกรณ์นี้</strong><p class="small-text">อนุญาตการใช้กล้อง ถ่ายภาพด้านหน้าบัตร แล้วให้ระบบ OCR อ่านเลขและข้อความภายในเครื่อง</p><button class="btn secondary" type="button" id="scan-open-side">เปิดกล้อง</button></div>
+          <div class="divider"></div><div class="small-text">การเชื่อมมือถือกับคอมพิวเตอร์ผ่าน QR/เครือข่ายท้องถิ่นยังอยู่ระหว่างพัฒนา รุ่นนี้สแกนจากกล้องของอุปกรณ์ที่เปิดหน้าเว็บ</div>
+        </div>
+        <div class="card"><h3 class="section-title">การทำงานออฟไลน์</h3><p class="small-text">เมื่อไม่มีอินเทอร์เน็ต ระบบจะเข้ารหัสข้อมูลลงในคิวของอุปกรณ์นี้ และรอส่งเมื่อกลับมาออนไลน์ ต้องเข้าสู่ระบบด้วยบัญชีที่ได้รับอนุมัติแล้ว</p><span class="badge ${navigator.onLine?"success":"warning"}">${navigator.onLine?"เชื่อมต่อฐานข้อมูลได้":"กำลังทำงานออฟไลน์"}</span></div>
+      </div>
+    </div>`;
+  $("#scan-open").onclick=openCamera;
+  $("#scan-open-side").onclick=openCamera;
+  $("#registration-form").onsubmit=submitRegistration;
+}
+async function openCamera() {
+  if (!navigator.mediaDevices?.getUserMedia) {toast("อุปกรณ์หรือเบราว์เซอร์นี้ไม่รองรับกล้อง กรุณาใช้ HTTPS","error");return;}
+  let stream;
+  try {
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}},audio:false});
+  } catch (error) {toast("เปิดกล้องไม่ได้: "+error.message,"error");return;}
+  const backdrop=document.createElement("div");
+  backdrop.className="modal-backdrop";
+  backdrop.innerHTML=`<div class="modal"><div class="modal-head"><h3>สแกนบัตรประชาชน</h3><button class="icon-btn" id="camera-close">✕</button></div>
+    <div class="video-stage"><video id="camera-video" autoplay playsinline></video></div>
+    <canvas id="camera-canvas" class="hide"></canvas>
+    <div class="stack" style="margin-top:13px"><div id="ocr-progress" class="small-text">วางบัตรให้อยู่ในกรอบและแสงเพียงพอ</div>
+    <div class="button-row"><button class="btn primary" id="camera-capture">ถ่ายภาพและอ่านข้อความ</button><button class="btn secondary" id="camera-cancel">ปิดกล้อง</button></div>
+    <div class="small-text">ภาพจะถูกประมวลผลในเบราว์เซอร์นี้และไม่ถูกอัปโหลดเป็นไฟล์บัตรโดยขั้นตอน OCR</div></div></div>`;
+  document.body.appendChild(backdrop);
+  const video=$("#camera-video",backdrop); video.srcObject=stream;
+  const close=()=>{stream.getTracks().forEach((track)=>track.stop());backdrop.remove();};
+  $("#camera-close",backdrop).onclick=close; $("#camera-cancel",backdrop).onclick=close;
+  $("#camera-capture",backdrop).onclick=async()=>{
+    const button=$("#camera-capture",backdrop);
+    if (!video.videoWidth) {toast("กล้องยังไม่พร้อม","error");return;}
+    button.disabled=true; button.textContent="กำลังอ่านข้อความ...";
+    const canvas=$("#camera-canvas",backdrop);
+    canvas.width=video.videoWidth; canvas.height=video.videoHeight;
+    canvas.getContext("2d").drawImage(video,0,0);
+    const image=canvas.toDataURL("image/jpeg",.9);
+    try {
+      $("#ocr-progress",backdrop).textContent="กำลังโหลด OCR ภาษาไทยครั้งแรก อาจใช้เวลาสักครู่...";
+      const Tesseract=await import("https://esm.sh/tesseract.js@5.1.1");
+      const worker=await Tesseract.createWorker("tha+eng",1,{logger:(info)=>{if(info.status==="recognizing text")$("#ocr-progress",backdrop).textContent="กำลังอ่านข้อความ "+Math.round((info.progress||0)*100)+"%";}});
+      const result=await worker.recognize(image);
+      await worker.terminate();
+      const text=thDigits(result.data.text);
+      const found=text.replace(/\D/g,"").match(/\d{13}/g)||[];
+      const valid=found.find(validateThaiId);
+      if (valid) {
+        $("#reg-national-id").value=valid;
+        toast("อ่านข้อความเลขบัตรได้แล้ว กรุณาตรวจสอบอีกครั้ง","success");
+      } else {
+        const partial=text.replace(/\D/g,"").slice(0,13);
+        if(partial)$("#reg-national-id").value=partial;
+        toast("อ่านเลขบัตรไม่ครบ กรุณากรอกหรือตรวจแก้ด้วยตนเอง","error");
+      }
+      const nameInput=$("input[name=first_name]");
+      if (result.data.text && !nameInput.value) {
+        // OCR text is shown for review only; do not guess Thai name segmentation automatically.
+        $("#ocr-progress",backdrop).textContent="อ่านข้อความเสร็จแล้ว โปรดตรวจชื่อ-นามสกุลจากบัตรและกรอกด้วยตนเอง";
+      } else $("#ocr-progress",backdrop).textContent="อ่านข้อความเสร็จแล้ว ตรวจสอบข้อมูลก่อนบันทึก";
+    } catch(error) {
+      toast("OCR ไม่สำเร็จ: "+error.message,"error");
+      $("#ocr-progress",backdrop).textContent="ไม่สามารถโหลด OCR ได้ กรุณากรอกข้อมูลด้วยตนเอง";
+    } finally {button.disabled=false;button.textContent="ถ่ายภาพและอ่านข้อความ";}
+  };
+}
+async function submitRegistration(event) {
+  event.preventDefault();
+  const form=event.currentTarget;
+  const values=Object.fromEntries(new FormData(form).entries());
+  const nationalId=$("#reg-national-id").value.replace(/\D/g,"");
+  if(!validateThaiId(nationalId)){toast("เลขประจำตัวประชาชนไม่ถูกต้อง กรุณาตรวจสอบ","error");return;}
+  if(!values.event_id){toast("กรุณาสร้างหรือเลือกรอบออกหน่วยก่อน","error");return;}
+  const submit=$("button[type=submit]",form); submit.disabled=true; submit.textContent="กำลังบันทึก...";
+  const address={raw:values.address_text||"",postal_code:values.postal_code||""};
+  const payload={
+    action:"register",mutationId:crypto.randomUUID(),eventId:values.event_id,nationalId,
+    firstName:values.first_name,lastName:values.last_name,dateOfBirth:values.date_of_birth||null,
+    sex:values.sex,phone:values.phone||null,address,consentAt:new Date().toISOString()
+  };
+  try {
+    let registration=null, patientId=null, queued=false;
+    if(!navigator.onLine){
+      await queueOffline(payload); queued=true; patientId=crypto.randomUUID();
+      registration={id:crypto.randomUUID(),event_id:values.event_id,patient_id:patientId,status:"queued_offline",registered_at:new Date().toISOString()};
+    } else {
+      const {data,error}=await db.functions.invoke("patient-identity",{body:payload});
+      if(error)throw error;
+      if(data?.error)throw new Error(data.error);
+      registration=data.registration; patientId=data.patientId;
+    }
+    const patient={
+      id:patientId, nationalId:nationalId, national_id_last4:nationalId.slice(-4),
+      first_name:values.first_name,last_name:values.last_name,date_of_birth:values.date_of_birth||null,
+      sex:values.sex,phone:values.phone||null,address
+    };
+    state.currentPrint={patient,registration,event:state.events.find((item)=>item.id===values.event_id),queued};
+    await renderPrintPage();
+    toast(queued?"บันทึกในเครื่องแล้ว รอซิงก์เมื่อออนไลน์":"ลงทะเบียนสำเร็จ","success");
+  } catch(error) {
+    toast("ลงทะเบียนไม่สำเร็จ: "+(error.message||"กรุณาลองใหม่"),"error");
+    submit.disabled=false;submit.textContent="บันทึกและไปหน้าพิมพ์ →";
+  }
+}
+async function loadPrintPrefs() {
+  if(!navigator.onLine) {
+    const saved=localStorage.getItem("screencare-print-prefs");
+    if(saved)state.printPrefs={...state.printPrefs,...JSON.parse(saved)};
+    return;
+  }
+  const {data}=await db.from("print_preferences").select("settings").eq("user_id",state.user.id).maybeSingle();
+  if(data?.settings)state.printPrefs={...state.printPrefs,...data.settings};
+  localStorage.setItem("screencare-print-prefs",JSON.stringify(state.printPrefs));
+}
+async function savePrintPrefs() {
+  localStorage.setItem("screencare-print-prefs",JSON.stringify(state.printPrefs));
+  if(navigator.onLine) {
+    const {error}=await db.from("print_preferences").upsert({user_id:state.user.id,settings:state.printPrefs,updated_at:new Date().toISOString()});
+    if(error)throw error;
+  }
+}
+async function getLatestScreening(patientId) {
+  const {data:registrations,error}=await db.from("registrations").select("id,registered_at").eq("patient_id",patientId).order("registered_at",{ascending:false}).limit(30);
+  if(error||!registrations?.length)return null;
+  const {data}=await db.from("screenings").select("*").in("registration_id",registrations.map((row)=>row.id)).order("checked_at",{ascending:false}).limit(1);
+  return data?.[0]||null;
+}
+async function renderPrintPage() {
+  if(!state.currentPrint)return;
+  const container=$("#view-container");
+  const record=state.currentPrint;
+  let latest=null;
+  if(!record.queued && navigator.onLine)latest=await getLatestScreening(record.patient.id);
+  const p=record.patient;
+  const age=p.date_of_birth?Math.floor((Date.now()-new Date(p.date_of_birth).getTime())/31557600000):null;
+  const valueMap={
+    first_name:p.first_name,last_name:p.last_name,national_id:p.nationalId||("•••••••••"+(p.national_id_last4||"")),
+    date_of_birth:fmtDate(p.date_of_birth),sex:({female:"หญิง",male:"ชาย",other:"อื่น ๆ",unspecified:"ไม่ระบุ"})[p.sex]||"—",
+    phone:p.phone,address:p.address?.raw||""
+  };
+  container.innerHTML = `
+    <div class="page-head no-print"><div><h1>ใบบันทึกข้อมูลส่วนบุคคล</h1><p>ลงทะเบียนแล้ว · ตรวจสอบรายละเอียดก่อนพิมพ์เอกสาร</p></div><div class="button-row"><button class="btn secondary" id="back-register">ลงทะเบียนคนถัดไป</button><button class="btn primary" id="print-now">▤ พิมพ์เอกสาร</button></div></div>
+    ${record.queued?"<div class='notice warn no-print' style='margin-bottom:15px'>ข้อมูลนี้บันทึกไว้ในอุปกรณ์และยังไม่ถูกส่งเข้าฐานข้อมูลส่วนกลาง จะแสดงสถานะรอซิงก์จนกว่าจะออนไลน์</div>":""}
+    <div class="grid two-col no-print" style="align-items:start;margin-bottom:16px">
+      <div class="card"><h3 class="section-title">ตั้งค่าข้อมูลที่จะพิมพ์</h3>
+        <div class="stack">${personalFields.map(([key,label])=>"<label class='checkbox-row'><input type='checkbox' data-print-field='"+key+"' "+(state.printPrefs.personal_fields.includes(key)?"checked":"")+"> "+label+"</label>").join("")}
+        <div class="divider"></div>
+        <label class="checkbox-row"><input id="include-history" type="checkbox" ${state.printPrefs.include_latest_screening?"checked":""}> แสดงผลตรวจครั้งล่าสุดเพื่อเปรียบเทียบ</label>
+        <label class="checkbox-row"><input id="blank-current" type="checkbox" ${state.printPrefs.leave_current_values_blank?"checked":""}> เว้นช่องผลตรวจปีปัจจุบันว่างไว้สำหรับเขียน</label>
+        <div class="field"><label>จำนวนชุด</label><input id="print-copies" type="number" min="1" max="5" value="${state.printPrefs.copies||1}"></div>
+        <button class="btn secondary full" id="save-print-prefs">บันทึกค่าตั้งต้น</button></div>
+      </div>
+      <div class="card"><h3 class="section-title">ข้อมูลการลงทะเบียน</h3>
+        <div class="stack"><div><div class="small-text">ผู้รับบริการ</div><strong>${esc(p.first_name)} ${esc(p.last_name)}</strong></div>
+        <div><div class="small-text">รอบออกหน่วย</div><strong>${esc(record.event?.title||"—")}</strong><div class="small-text">${fmtDate(record.event?.event_date)}</div></div>
+        <div><div class="small-text">อายุโดยประมาณ</div><strong>${age===null?"—":age+" ปี"}</strong></div>
+        <span class="badge success">เตรียมเอกสารแล้ว</span></div>
+      </div>
+    </div>
+    <div class="print-preview"><article class="print-paper" id="print-paper">
+      <h2>ใบบันทึกข้อมูลผู้รับบริการ</h2><p class="sub">ออกหน่วยตรวจคัดกรองเบาหวาน · ${esc(record.event?.title||"")}</p>
+      <div class="print-grid">${personalFields.filter(([key])=>state.printPrefs.personal_fields.includes(key)).map(([key,label])=>{
+        const mapped=key==="national_id"?"national_id":key;
+        return "<div class='print-field'><span>"+label+"</span><strong>"+esc(valueMap[mapped]||"—")+"</strong></div>";
+      }).join("")}</div>
+      ${state.printPrefs.include_latest_screening? `
+        <h3 style="font-size:12pt;margin:9mm 0 2mm">ตารางเปรียบเทียบผลตรวจ</h3>
+        <table class="print-table"><thead><tr><th>รายการตรวจ</th><th>ผลครั้งล่าสุด</th><th>ผลตรวจปีปัจจุบัน</th></tr></thead><tbody>
+        ${Object.entries(screeningLabels).map(([key,label])=>{
+          let val=latest?.[key];
+          if(key==="fasting_status")val=({fasting:"งดอาหาร",not_fasting:"ไม่งดอาหาร",unknown:"ไม่ทราบ"})[val]||val;
+          return "<tr><td>"+label+"</td><td>"+esc(val===null||val===undefined?"—":val)+"</td><td class='blank-line'></td></tr>";
+        }).join("")}</tbody></table>
+        <p style="font-size:9pt;margin-top:3mm">วันที่ตรวจครั้งล่าสุด: ${latest?fmtDate(latest.checked_at):"ยังไม่มีข้อมูลผลตรวจย้อนหลัง"}</p>
+      `:""}
+      <div style="display:flex;justify-content:space-between;margin-top:18mm;font-size:10pt"><div style="text-align:center;width:42%">ลงชื่อผู้รับบริการ<br><br>........................................</div><div style="text-align:center;width:42%">ลงชื่อเจ้าหน้าที่<br><br>........................................</div></div>
+    </article></div>`;
+  $$("[data-print-field]").forEach((input)=>input.onchange=()=>{
+    const key=input.dataset.printField;
+    state.printPrefs.personal_fields=input.checked?[...state.printPrefs.personal_fields,key]:state.printPrefs.personal_fields.filter((item)=>item!==key);
+    renderPrintPage();
+  });
+  $("#include-history").onchange=()=>{state.printPrefs.include_latest_screening=$("#include-history").checked;renderPrintPage();};
+  $("#blank-current").onchange=()=>{state.printPrefs.leave_current_values_blank=$("#blank-current").checked;renderPrintPage();};
+  $("#save-print-prefs").onclick=async()=>{
+    state.printPrefs.copies=Math.min(5,Math.max(1,Number($("#print-copies").value)||1));
+    try{await savePrintPrefs();toast("บันทึกค่าการพิมพ์แล้ว","success");}catch(error){toast(error.message,"error");}
+  };
+  $("#print-now").onclick=()=>{
+    const copies=Math.min(5,Math.max(1,Number($("#print-copies")?.value)||state.printPrefs.copies||1));
+    const paper=$("#print-paper");
+    paper.style.setProperty("--print-copies",copies);
+    window.print();
+  };
+  $("#back-register").onclick=()=>setView("register");
+}
+async function renderPatients() {
+  const container=$("#view-container");
+  if(!navigator.onLine){container.innerHTML="<div class='notice warn'>รายการผู้รับบริการต้องเชื่อมต่อฐานข้อมูลเพื่อค้นหา ข้อมูลที่รอซิงก์จะยังอยู่ในอุปกรณ์นี้</div>";return;}
+  const {data,error}=await db.from("patients").select("id,first_name,last_name,national_id_last4,date_of_birth,sex,phone,created_at").order("created_at",{ascending:false}).limit(250);
+  if(error)throw error;
+  state.patients=data||[];
+  container.innerHTML=`
+    <div class="page-head"><div><h1>ผู้รับบริการ</h1><p>ทะเบียนบุคคลกลาง ผู้รับบริการหนึ่งคนสามารถลงทะเบียนได้หลายรอบ</p></div><button class="btn primary" id="add-patient">＋ ลงทะเบียนใหม่</button></div>
+    <div class="card"><div class="row space-between" style="margin-bottom:14px"><input class="search-input" id="patient-search" placeholder="ค้นหาชื่อ นามสกุล หรือเลขบัตร 4 หลักท้าย" style="max-width:440px"><span class="small-text">${state.patients.length} รายการล่าสุด</span></div>
+    <div class="table-wrap"><table class="data-table"><thead><tr><th>ชื่อ-นามสกุล</th><th>เลขบัตร</th><th>วันเกิด</th><th>เพศ</th><th>เบอร์โทร</th></tr></thead><tbody id="patients-body"></tbody></table></div></div>`;
+  const draw=(query="")=>{
+    const q=query.trim().toLowerCase();
+    const rows=state.patients.filter((p)=>(p.first_name+" "+p.last_name+" "+(p.national_id_last4||"")).toLowerCase().includes(q));
+    $("#patients-body").innerHTML=rows.length?rows.map((p)=>"<tr><td><strong>"+esc(p.first_name+" "+p.last_name)+"</strong></td><td>•••••••••"+esc(p.national_id_last4||"----")+"</td><td>"+fmtDate(p.date_of_birth)+"</td><td>"+({female:"หญิง",male:"ชาย",other:"อื่น",unspecified:"ไม่ระบุ"})[p.sex]+"</td><td>"+esc(p.phone||"—")+"</td></tr>").join(""):"<tr><td colspan='5' class='empty-state'>ไม่พบข้อมูล</td></tr>";
+  };
+  draw(); $("#patient-search").oninput=(event)=>draw(event.target.value);
+  $("#add-patient").onclick=()=>setView("register");
+}
+async function renderScreening() {
+  const container=$("#view-container");
+  if(!navigator.onLine){container.innerHTML="<div class='notice warn'>การบันทึกผลตรวจต้องออนไลน์ในรุ่นนี้ โปรดเชื่อมต่ออินเทอร์เน็ตก่อน</div>";return;}
+  const {data,error}=await db.from("registrations")
+    .select("id,registered_at,status,patients(first_name,last_name,national_id_last4),outreach_events(title,event_date)")
+    .neq("status","cancelled").order("registered_at",{ascending:false}).limit(120);
+  if(error)throw error;
+  const registrations=data||[];
+  container.innerHTML=`
+    <div class="page-head"><div><h1>บันทึกผลตรวจ</h1><p>บันทึกผลตรวจเป็นรายครั้ง แยกจากข้อมูลส่วนบุคคลและเก็บประวัติเดิม</p></div></div>
+    <div class="grid two-col">
+      <div class="card"><form id="screening-form" class="stack">
+        <div class="field"><label>เลือกรายการลงทะเบียน *</label><select name="registration_id" required><option value="">เลือกรายชื่อ</option>
+        ${registrations.map((row)=>"<option value='"+row.id+"'>"+esc(row.patients?.first_name||"")+" "+esc(row.patients?.last_name||"")+" · "+esc(row.outreach_events?.title||"")+" · "+fmtDate(row.outreach_events?.event_date)+"</option>").join("")}</select></div>
+        <div class="form-grid"><div class="field"><label>น้ำหนัก (kg)</label><input name="weight_kg" type="number" min="0" max="500" step=".1"></div><div class="field"><label>ส่วนสูง (cm)</label><input name="height_cm" type="number" min="0" max="260" step=".1"></div>
+        <div class="field"><label>รอบเอว (cm)</label><input name="waist_cm" type="number" min="0" max="300" step=".1"></div><div class="field"><label>ความดันตัวบน (mmHg)</label><input name="systolic_mmhg" type="number" min="0" max="350"></div>
+        <div class="field"><label>ความดันตัวล่าง (mmHg)</label><input name="diastolic_mmhg" type="number" min="0" max="250"></div><div class="field"><label>น้ำตาลในเลือด (mg/dL)</label><input name="glucose_mg_dl" type="number" min="0" max="2000" step=".1"></div>
+        <div class="field"><label>สถานะการงดอาหาร</label><select name="fasting_status"><option value="unknown">ไม่ทราบ</option><option value="fasting">งดอาหาร</option><option value="not_fasting">ไม่งดอาหาร</option></select></div></div>
+        <div class="field"><label>หมายเหตุ</label><textarea name="notes"></textarea></div>
+        <div class="notice">BMI คำนวณอัตโนมัติจากน้ำหนักและส่วนสูงในฐานข้อมูล</div>
+        <div class="form-actions"><button class="btn primary" type="submit">บันทึกผลตรวจ</button></div>
+      </form></div>
+      <div class="card"><h3 class="section-title">รายชื่อที่รอตรวจ</h3><div class="stack">${registrations.filter((row)=>row.status!=="screened").slice(0,10).map((row)=>"<div class='row space-between'><div><strong style='font-size:12px'>"+esc(row.patients?.first_name||"")+" "+esc(row.patients?.last_name||"")+"</strong><div class='small-text'>"+esc(row.outreach_events?.title||"")+"</div></div><span class='badge warning'>รอตรวจ</span></div>").join("")||"<div class='empty-state'>ไม่มีรายการรอตรวจ</div>"}</div></div>
+    </div>`;
+  $("#screening-form").onsubmit=async(event)=>{
+    event.preventDefault();
+    const form=new FormData(event.currentTarget), values=Object.fromEntries(form.entries());
+    const number=(key)=>values[key]===""?null:Number(values[key]);
+    const {error}=await db.from("screenings").insert({
+      registration_id:values.registration_id,measured_by:state.user.id,
+      weight_kg:number("weight_kg"),height_cm:number("height_cm"),waist_cm:number("waist_cm"),
+      systolic_mmhg:number("systolic_mmhg"),diastolic_mmhg:number("diastolic_mmhg"),
+      glucose_mg_dl:number("glucose_mg_dl"),fasting_status:values.fasting_status,notes:values.notes||null
+    });
+    if(error){toast("บันทึกผลตรวจไม่สำเร็จ: "+error.message,"error");return;}
+    await db.from("registrations").update({status:"screened"}).eq("id",values.registration_id);
+    toast("บันทึกผลตรวจแล้ว","success"); await renderScreening();
+  };
+}
+async function renderReports() {
+  const container=$("#view-container");
+  if(!navigator.onLine){container.innerHTML="<div class='notice warn'>รายงานต้องเชื่อมต่อฐานข้อมูล</div>";return;}
+  const [events,patients,regs,screens]=await Promise.all([
+    db.from("outreach_events").select("id,title,event_date,status").order("event_date",{ascending:false}).limit(100),
+    db.from("patients").select("id",{count:"exact",head:true}),
+    db.from("registrations").select("id",{count:"exact",head:true}),
+    db.from("registrations").select("id",{count:"exact",head:true}).eq("status","screened")
+  ]);
+  container.innerHTML=`
+    <div class="page-head"><div><h1>รายงานสรุป</h1><p>สรุปข้อมูลการออกหน่วยจากฐานข้อมูลส่วนกลาง</p></div><button class="btn secondary" onclick="window.print()">พิมพ์รายงาน</button></div>
+    <div class="grid stats-grid">
+      <div class="stat-card"><div><div class="label">ผู้รับบริการ</div><div class="value">${patients.count||0}</div></div><div class="stat-icon">♙</div></div>
+      <div class="stat-card"><div><div class="label">ลงทะเบียน</div><div class="value">${regs.count||0}</div></div><div class="stat-icon blue">＋</div></div>
+      <div class="stat-card"><div><div class="label">ตรวจแล้ว</div><div class="value">${screens.count||0}</div></div><div class="stat-icon">✓</div></div>
+      <div class="stat-card"><div><div class="label">รอบออกหน่วย</div><div class="value">${events.data?.length||0}</div></div><div class="stat-icon amber">▣</div></div>
+    </div>
+    <div class="card"><h3 class="section-title">รายการรอบออกหน่วย</h3><div class="table-wrap"><table class="data-table"><thead><tr><th>ชื่อกิจกรรม</th><th>วันที่</th><th>สถานะ</th></tr></thead><tbody>${(events.data||[]).map((row)=>"<tr><td>"+esc(row.title)+"</td><td>"+fmtDate(row.event_date)+"</td><td>"+esc(row.status)+"</td></tr>").join("")||"<tr><td colspan='3' class='empty-state'>ยังไม่มีข้อมูล</td></tr>"}</tbody></table></div></div>`;
+}
+async function renderSettings() {
+  const container=$("#view-container");
+  const pending=await pendingQueueCount();
+  container.innerHTML=`
+    <div class="page-head"><div><h1>ตั้งค่าระบบ</h1><p>บัญชีเจ้าหน้าที่ สถานะการซิงก์ และข้อมูลที่เก็บไว้ในอุปกรณ์</p></div></div>
+    <div class="grid two-col">
+      <div class="card"><h3 class="section-title">บัญชีที่เข้าสู่ระบบ</h3><div class="stack">
+        <div><div class="small-text">ชื่อ</div><strong>${esc(state.profile.display_name||"—")}</strong></div>
+        <div><div class="small-text">อีเมล</div><strong>${esc(state.user.email||"—")}</strong></div>
+        <div><div class="small-text">บทบาท</div><strong>${esc(state.profile.role)}</strong></div>
+        <div><div class="small-text">สถานะ</div><span class="badge success">อนุมัติแล้ว</span></div>
+        <button class="btn secondary" id="signout">ออกจากระบบ</button>
+      </div></div>
+      <div class="card"><h3 class="section-title">Offline & Sync</h3><div class="stack">
+        <div class="row space-between"><span class="small-text">การเชื่อมต่อ</span><strong>${navigator.onLine?"ออนไลน์":"ออฟไลน์"}</strong></div>
+        <div class="row space-between"><span class="small-text">รายการรอซิงก์</span><strong id="settings-pending">${pending}</strong></div>
+        <button class="btn primary" id="settings-sync">ซิงก์ตอนนี้</button>
+        <button class="btn danger" id="clear-offline">ล้างข้อมูลออฟไลน์ในอุปกรณ์นี้</button>
+        <div class="notice warn">ล้างข้อมูลออฟไลน์จะลบรายการที่ยังไม่ได้ส่งขึ้นฐานข้อมูลอย่างถาวร ควรตรวจสอบคิวก่อนเสมอ</div>
+      </div></div>
+      <div class="card"><h3 class="section-title">ความปลอดภัยข้อมูล</h3><p class="small-text">เลขบัตรประชาชนเต็มจะถูกเข้ารหัสบนเซิร์ฟเวอร์ ส่วนตารางผู้ป่วยส่งให้เว็บเฉพาะเลขท้าย 4 หลัก ควรล็อกอุปกรณ์เมื่อไม่ใช้งานและล้างข้อมูลในเครื่องที่เลิกใช้</p></div>
+      <div class="card"><h3 class="section-title">การใช้งานระบบ</h3><p class="small-text">รุ่นแรกของ ScreenCare · PWA · Supabase · Offline encrypted queue</p><span class="badge info">Version 0.1.0</span></div>
+    </div>`;
+  $("#signout").onclick=async()=>{await db.auth.signOut();state.user=null;state.profile=null;showAuth();};
+  $("#settings-sync").onclick=syncQueue;
+  $("#clear-offline").onclick=async()=>{
+    if(!confirm("ยืนยันลบคิวที่ยังไม่ซิงก์ทั้งหมดจากอุปกรณ์นี้หรือไม่?"))return;
+    await clearQueue(); await updatePendingCount(); toast("ล้างข้อมูลออฟไลน์แล้ว","success"); await renderSettings();
+  };
+}
+async function renderTemplates() {
+  const container=$("#view-container");
+  let templates=[];
+  if(navigator.onLine){
+    const {data,error}=await db.from("print_templates").select("*").order("updated_at",{ascending:false});
+    if(error)throw error; templates=data||[];
+  }
+  const active=state.currentTemplate || templates[0] || null;
+  if(active && !state.currentTemplate) selectTemplate(active);
+  if(!state.currentTemplate) {
+    state.currentTemplate={id:null,name:"แบบฟอร์มใหม่",paper_size:"A4",orientation:"portrait",page_width_mm:210,page_height_mm:297,elements:[],background_storage_path:null,print_preferences:{}};
+    state.templateElements=[];
+  }
+  container.innerHTML=`
+    <div class="page-head"><div><h1>ออกแบบเอกสาร</h1><p>อัปโหลดแบบฟอร์มและลากกรอบข้อมูลไปยังตำแหน่งที่ต้องการสำหรับการพิมพ์</p></div><div class="button-row"><button class="btn secondary" id="new-template">＋ แบบฟอร์มใหม่</button><button class="btn primary" id="save-template">บันทึกแบบฟอร์ม</button></div></div>
+    <div class="template-layout">
+      <div class="card"><h3 class="section-title">เครื่องมือ</h3><div class="tool-list">
+        ${fieldOptions.map(([key,label])=>"<button class='tool-item' data-add-field='"+key+"'>＋ "+label+"</button>").join("")}
+      </div><div class="divider"></div><div class="field"><label>ชื่อแบบฟอร์ม</label><input id="template-name" value="${esc(state.currentTemplate.name)}"></div>
+        <div class="field" style="margin-top:9px"><label>พื้นหลังกระดาษ PDF / รูปภาพ</label><input type="file" id="template-file" accept="application/pdf,image/png,image/jpeg"></div>
+        <div class="small-text">รองรับ PDF, PNG และ JPG · เก็บไฟล์ใน Private Storage</div>
+        <div class="divider"></div><div class="field"><label>ขนาดกระดาษ</label><select id="template-size"><option value="A4">A4</option></select></div>
+      </div>
+      <div class="card"><div class="row space-between" style="margin-bottom:10px"><strong style="font-size:12px">พื้นที่จัดวาง A4</strong><span class="small-text">ลากกรอบเพื่อย้ายตำแหน่ง</span></div>
+        <div class="paper-stage"><div class="paper" id="template-paper"><div class="empty-state">เพิ่มกรอบจากเครื่องมือด้านซ้าย</div></div></div>
+      </div>
+      <div class="card"><h3 class="section-title">คุณสมบัติกรอบ</h3><div id="element-properties" class="template-props"><div class="small-text">เลือกกรอบบนกระดาษเพื่อแก้ไขตำแหน่ง</div></div><div class="divider"></div>
+        <h3 class="section-title">แบบฟอร์มที่บันทึก</h3><div class="stack">${templates.map((t)=>"<button class='tool-item' data-template-id='"+t.id+"'>▤ "+esc(t.name)+"</button>").join("")||"<div class='small-text'>ยังไม่มีแบบฟอร์มที่บันทึก</div>"}</div>
+      </div>
+    </div>`;
+  drawTemplate();
+  $$("[data-add-field]").forEach((button)=>button.onclick=()=>addTemplateField(button.dataset.addField));
+  $("#new-template").onclick=()=>{state.currentTemplate={id:null,name:"แบบฟอร์มใหม่",paper_size:"A4",orientation:"portrait",page_width_mm:210,page_height_mm:297,elements:[],background_storage_path:null,print_preferences:{}};state.templateElements=[];state.templateBackgroundUrl=null;renderTemplates();};
+  $("#save-template").onclick=saveTemplate;
+  $("#template-name").onchange=()=>state.currentTemplate.name=$("#template-name").value.trim()||"แบบฟอร์มไม่มีชื่อ";
+  $("#template-file").onchange=uploadTemplateBackground;
+  $$("[data-template-id]").forEach((button)=>button.onclick=()=>{const item=templates.find((t)=>t.id===button.dataset.templateId);if(item){selectTemplate(item);renderTemplates();}});
+  renderElementProperties();
+}
+function selectTemplate(template) {
+  state.currentTemplate=structuredClone(template);
+  state.templateElements=structuredClone(template.elements||[]);
+  state.selectedElementId=null;
+  state.templateBackgroundUrl=null;
+  state.templateBackgroundType=null;
+  state.templateBackgroundPath=template.background_storage_path||null;
+}
+function addTemplateField(key) {
+  const option=fieldOptions.find((item)=>item[0]===key);
+  const element={id:crypto.randomUUID(),key,label:option?.[1]||key,x:10,y:10+state.templateElements.length*9,w:key==="full_name"?70:48,h:8,fontSize:11};
+  state.templateElements.push(element);state.selectedElementId=element.id;drawTemplate();renderElementProperties();
+}
+function drawTemplate() {
+  const paper=$("#template-paper"); if(!paper)return;
+  paper.innerHTML="<div class='small-text' style='position:absolute;left:8px;top:5px;color:#9aabb8;pointer-events:none'>A4 · 210 × 297 mm</div>"+state.templateElements.map((el)=>"<div class='paper-element "+(el.id===state.selectedElementId?"selected":"")+"' data-element-id='"+el.id+"' style='left:"+(el.x/210*100)+"%;top:"+(el.y/297*100)+"%;width:"+(el.w/210*100)+"%;height:"+(el.h/297*100)+"%;font-size:"+Math.max(8,el.fontSize||11)+"px'>"+esc(el.label)+"<span class='handle'></span></div>").join("");
+  paper.style.backgroundImage=state.templateBackgroundUrl && state.templateBackgroundType!=="application/pdf" ? "url('"+state.templateBackgroundUrl+"')" : "none";
+  $$(".paper-element",paper).forEach((node)=>{
+    node.addEventListener("pointerdown",(event)=>{
+      event.preventDefault();
+      const id=node.dataset.elementId; state.selectedElementId=id; renderElementProperties(); drawTemplate();
+      const el=state.templateElements.find((item)=>item.id===id); const target=$("[data-element-id='"+id+"']",paper);
+      const rect=paper.getBoundingClientRect(); const startX=event.clientX,startY=event.clientY,startLeft=el.x,startTop=el.y;
+      target.setPointerCapture?.(event.pointerId);
+      const move=(moveEvent)=>{
+        el.x=Math.max(0,Math.min(210-el.w,startLeft+(moveEvent.clientX-startX)/rect.width*210));
+        el.y=Math.max(0,Math.min(297-el.h,startTop+(moveEvent.clientY-startY)/rect.height*297));
+        target.style.left=(el.x/210*100)+"%";target.style.top=(el.y/297*100)+"%";
+        const x=$("#prop-x");const y=$("#prop-y");if(x)x.value=el.x.toFixed(1);if(y)y.value=el.y.toFixed(1);
+      };
+      const up=()=>{window.removeEventListener("pointermove",move);window.removeEventListener("pointerup",up);};
+      window.addEventListener("pointermove",move);window.addEventListener("pointerup",up);
+    });
+  });
+  if(state.templateBackgroundType==="application/pdf" && state.templateCanvasData){
+    const canvas=document.createElement("img");canvas.src=state.templateCanvasData;canvas.style.cssText="position:absolute;inset:0;width:100%;height:100%;object-fit:fill;pointer-events:none";
+    paper.prepend(canvas);
+  }
+}
+function renderElementProperties() {
+  const box=$("#element-properties");if(!box)return;
+  const el=state.templateElements.find((item)=>item.id===state.selectedElementId);
+  if(!el){box.innerHTML="<div class='small-text'>เลือกกรอบบนกระดาษเพื่อแก้ไขตำแหน่งและขนาด</div>";return;}
+  box.innerHTML=`
+    <div class="field"><label>ชื่อกรอบ</label><input id="prop-label" value="${esc(el.label)}"></div>
+    <div class="field"><label>เชื่อมกับข้อมูล</label><select id="prop-key">${fieldOptions.map(([key,label])=>"<option value='"+key+"' "+(el.key===key?"selected":"")+">"+label+"</option>").join("")}</select></div>
+    <div class="form-grid"><div class="field"><label>X (mm)</label><input id="prop-x" type="number" step=".5" value="${el.x.toFixed(1)}"></div><div class="field"><label>Y (mm)</label><input id="prop-y" type="number" step=".5" value="${el.y.toFixed(1)}"></div>
+    <div class="field"><label>กว้าง (mm)</label><input id="prop-w" type="number" min="5" max="210" step=".5" value="${el.w}"></div><div class="field"><label>สูง (mm)</label><input id="prop-h" type="number" min="4" max="297" step=".5" value="${el.h}"></div></div>
+    <div class="field"><label>ขนาดตัวอักษร (pt)</label><input id="prop-font" type="number" min="6" max="32" value="${el.fontSize||11}"></div>
+    <button class="btn danger small" id="delete-element">ลบกรอบนี้</button>`;
+  const bind=(id,key,convert=(value)=>value)=>$("#"+id).addEventListener("change",(event)=>{el[key]=convert(event.target.value);drawTemplate();});
+  bind("prop-label","label");bind("prop-key","key");bind("prop-x","x",Number);bind("prop-y","y",Number);bind("prop-w","w",Number);bind("prop-h","h",Number);bind("prop-font","fontSize",Number);
+  $("#delete-element").onclick=()=>{state.templateElements=state.templateElements.filter((item)=>item.id!==el.id);state.selectedElementId=null;drawTemplate();renderElementProperties();};
+}
+async function uploadTemplateBackground(event) {
+  const file=event.target.files?.[0];if(!file)return;
+  if(!["application/pdf","image/png","image/jpeg"].includes(file.type)){toast("รองรับเฉพาะ PDF, PNG และ JPG","error");return;}
+  if(file.size>15*1024*1024){toast("ไฟล์ต้องมีขนาดไม่เกิน 15 MB","error");return;}
+  if(!navigator.onLine){toast("การอัปโหลดแบบฟอร์มต้องเชื่อมต่ออินเทอร์เน็ต","error");return;}
+  const path=state.user.id+"/"+crypto.randomUUID()+"-"+file.name.replace(/[^\w.-]/g,"_");
+  const {error}=await db.storage.from("clinical-documents").upload(path,file,{contentType:file.type,upsert:false});
+  if(error){toast("อัปโหลดไม่สำเร็จ: "+error.message,"error");return;}
+  state.templateBackgroundPath=path;state.templateBackgroundType=file.type;
+  const {data}=await db.storage.from("clinical-documents").createSignedUrl(path,3600);
+  state.templateBackgroundUrl=data?.signedUrl||URL.createObjectURL(file);
+  state.currentTemplate.background_storage_path=path;
+  if(file.type==="application/pdf"){
+    try{
+      const pdfjs=await import("https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/pdf.min.mjs");
+      pdfjs.GlobalWorkerOptions.workerSrc="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/pdf.worker.min.mjs";
+      const pdf=await pdfjs.getDocument(state.templateBackgroundUrl).promise;
+      const page=await pdf.getPage(1);const viewport=page.getViewport({scale:2});
+      const canvas=document.createElement("canvas");canvas.width=viewport.width;canvas.height=viewport.height;
+      await page.render({canvasContext:canvas.getContext("2d"),viewport}).promise;
+      state.templateCanvasData=canvas.toDataURL("image/png");
+    }catch(error){toast("อัปโหลด PDF แล้ว แต่สร้างภาพตัวอย่างไม่ได้: "+error.message,"error");}
+  }else state.templateCanvasData=null;
+  drawTemplate();toast("อัปโหลดพื้นหลังแล้ว กดบันทึกแบบฟอร์มเพื่อบันทึกตำแหน่งกรอบ","success");
+}
+async function saveTemplate() {
+  if(!canAdmin()){toast("ต้องเป็นผู้ดูแลระบบจึงบันทึกแม่แบบได้","error");return;}
+  if(!navigator.onLine){toast("บันทึกแม่แบบต้องเชื่อมต่ออินเทอร์เน็ต","error");return;}
+  const record={
+    name:$("#template-name")?.value.trim()||state.currentTemplate.name||"แบบฟอร์ม",
+    paper_size:"A4",orientation:"portrait",page_width_mm:210,page_height_mm:297,
+    background_storage_path:state.templateBackgroundPath||state.currentTemplate.background_storage_path||null,
+    elements:state.templateElements,print_preferences:state.currentTemplate.print_preferences||{},
+    created_by:state.user.id,updated_at:new Date().toISOString()
+  };
+  let result;
+  if(state.currentTemplate.id) result=await db.from("print_templates").update(record).eq("id",state.currentTemplate.id).select("*").single();
+  else result=await db.from("print_templates").insert(record).select("*").single();
+  if(result.error){toast("บันทึกแบบฟอร์มไม่สำเร็จ: "+result.error.message,"error");return;}
+  selectTemplate(result.data);toast("บันทึกแบบฟอร์มแล้ว","success");await renderTemplates();
+}
+
+function openIdb() {
+  return new Promise((resolve,reject)=>{
+    const request=indexedDB.open("screencare-offline-v1",1);
+    request.onupgradeneeded=()=>{
+      const idb=request.result;
+      if(!idb.objectStoreNames.contains("meta"))idb.createObjectStore("meta",{keyPath:"key"});
+      if(!idb.objectStoreNames.contains("queue"))idb.createObjectStore("queue",{keyPath:"id"});
+    };
+    request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);
+  });
+}
+async function idbAction(storeName,mode,callback) {
+  const idb=await openIdb();
+  return new Promise((resolve,reject)=>{
+    const transaction=idb.transaction(storeName,mode);const store=transaction.objectStore(storeName);
+    let result;try{result=callback(store);}catch(error){reject(error);return;}
+    transaction.oncomplete=()=>{idb.close();resolve(result?.result??result);};
+    transaction.onerror=()=>{idb.close();reject(transaction.error);};
+  });
+}
+async function getDeviceKey() {
+  const existing=await idbAction("meta","readonly",(store)=>store.get("device-aes-key"));
+  if(existing?.value)return existing.value;
+  const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
+  await idbAction("meta","readwrite",(store)=>store.put({key:"device-aes-key",value:key,created_at:new Date().toISOString()}));
+  return key;
+}
+async function queueOffline(payload) {
+  const key=await getDeviceKey();const iv=crypto.getRandomValues(new Uint8Array(12));
+  const clear=new TextEncoder().encode(JSON.stringify(payload));
+  const cipher=await crypto.subtle.encrypt({name:"AES-GCM",iv},key,clear);
+  const item={id:payload.mutationId,iv:Array.from(iv),cipher:Array.from(new Uint8Array(cipher)),created_at:new Date().toISOString()};
+  await idbAction("queue","readwrite",(store)=>store.put(item));
+  await updatePendingCount();
+}
+async function pendingQueue() {
+  return await idbAction("queue","readonly",(store)=>store.getAll())||[];
+}
+async function pendingQueueCount() {return (await pendingQueue()).length;}
+async function updatePendingCount() {
+  const count=await pendingQueueCount().catch(()=>0);window.__scPending=count;
+  const header=$("#pending-count");if(header)header.textContent=String(count);
+  const dashboard=$("#dashboard-pending");if(dashboard)dashboard.textContent=String(count)+" รายการ";
+  const settings=$("#settings-pending");if(settings)settings.textContent=String(count)+" รายการ";
+  return count;
+}
+async function clearQueue() {
+  await idbAction("queue","readwrite",(store)=>store.clear());
+  await updatePendingCount();
+}
+async function syncQueue() {
+  if(!navigator.onLine||!state.user){updateConnection();return;}
+  const items=await pendingQueue().catch(()=>[]);
+  if(!items.length){await updatePendingCount();return;}
+  const key=await getDeviceKey();let synced=0;
+  for(const item of items){
+    try{
+      const clear=await crypto.subtle.decrypt({name:"AES-GCM",iv:new Uint8Array(item.iv)},key,new Uint8Array(item.cipher));
+      const payload=JSON.parse(new TextDecoder().decode(clear));
+      const {data,error}=await db.functions.invoke("patient-identity",{body:payload});
+      if(error||data?.error)throw error||new Error(data.error);
+      await idbAction("queue","readwrite",(store)=>store.delete(item.id));synced++;
+    }catch(error){
+      console.warn("Offline sync item remains queued",error);
+      if(error.message?.includes("Invalid")||error.message?.includes("expired"))break;
+    }
+  }
+  await updatePendingCount();
+  if(synced)toast("ซิงก์ข้อมูลสำเร็จ "+synced+" รายการ","success");
+}
+window.addEventListener("online",()=>{updateConnection();toast("กลับมาออนไลน์แล้ว กำลังซิงก์ข้อมูล","success");syncQueue();});
+window.addEventListener("offline",()=>{updateConnection();toast("ออฟไลน์: ระบบจะเก็บรายการใหม่ไว้ในอุปกรณ์","error");});
+window.addEventListener("storage",updateConnection);
+
+async function boot() {
+  updateConnection();
+  const {data:{session}}=await db.auth.getSession();
+  if(session)await loadProfile(session.user);else showAuth();
+  db.auth.onAuthStateChange((event,session)=>{
+    if(event==="SIGNED_OUT"){state.user=null;state.profile=null;showAuth();}
+    else if(session && (!state.profile || state.user?.id!==session.user.id))loadProfile(session.user);
+  });
+}
+boot().catch((error)=>{console.error(error);showAuth("เริ่มระบบไม่สำเร็จ กรุณารีเฟรชหน้าเว็บ");});
