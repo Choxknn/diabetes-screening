@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#f4f8fb">
+  <title>ScreenCare | สแกนบัตรประชาชน</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script src="./config.js"></script>
+</head>
+<body>
+  <main class="auth-wrap">
+    <section class="auth-card" style="width:min(100%,520px)">
+      <div class="brand-row"><div class="brand-mark">S</div><div><h1>ScreenCare</h1><p>สแกนบัตรประชาชนเพื่อส่งข้อมูลไปยังเครื่องหลัก</p></div></div>
+      <div id="scan-status" class="notice info" style="margin-bottom:16px">กำลังตรวจสอบคำขอสแกน...</div>
+      <div id="scan-workspace" class="stack hide">
+        <div class="video-stage"><video id="scan-video" autoplay playsinline></video></div>
+        <div class="button-row">
+          <button class="btn primary" id="scan-capture">ถ่ายภาพและอ่านข้อความ</button>
+          <button class="btn secondary" id="scan-camera-off">ปิดกล้อง</button>
+        </div>
+        <div class="field">
+          <label for="scan-id">เลขประจำตัวประชาชน 13 หลัก</label>
+          <input id="scan-id" inputmode="numeric" maxlength="13" placeholder="กรอกเองได้หาก OCR อ่านไม่ครบ">
+        </div>
+        <div class="field">
+          <label for="scan-ocr-text">ข้อความที่ OCR อ่านได้ (ตรวจทานได้)</label>
+          <textarea id="scan-ocr-text" rows="4" placeholder="ข้อความจากบัตรที่อ่านได้จะปรากฏที่นี่"></textarea>
+        </div>
+        <div class="notice warn">ตรวจสอบเลขบัตรให้ถูกต้องก่อนส่ง ภาพถ่ายประมวลผลภายในอุปกรณ์นี้และไม่ถูกอัปโหลด</div>
+        <button class="btn primary full" id="scan-submit">ส่งข้อมูลกลับเครื่องหลัก</button>
+      </div>
+      <div id="scan-complete" class="hide">
+        <div class="stat-icon" style="margin:0 auto 12px;width:58px;height:58px;border-radius:20px;font-size:28px">✓</div>
+        <h2 style="text-align:center">ส่งข้อมูลสำเร็จ</h2>
+        <p class="small-text" style="text-align:center">ข้อมูลถูกส่งกลับไปยังเครื่องหลักแล้ว สามารถปิดหน้านี้ได้</p>
+      </div>
+      <p class="small-text" style="margin-top:18px;text-align:center">ลิงก์สแกนใช้ครั้งเดียวและหมดอายุใน 5 นาที</p>
+    </section>
+  </main>
+  <script type="module" src="./scan.js"></script>
+</body>
+</html>
