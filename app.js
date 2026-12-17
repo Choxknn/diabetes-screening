@@ -1289,7 +1289,6 @@ function drawTemplate() {
       const startLeft=el.x,startTop=el.y,startWidth=el.w,startHeight=el.h;
       const initial=group.map((item)=>({id:item.id,x:item.x,y:item.y,w:item.w,h:item.h}));
       const guides=$("#template-alignment-guides",paper);
-      target.setPointerCapture?.(event.pointerId);
       const clearGuides=()=>{if(guides)guides.innerHTML="";};
       const snapAxis=(position,size,axis,excluded)=>{
         let next=position,guide=null,best=2.1;
@@ -1382,10 +1381,8 @@ function performTemplateAlignment(action) {
   const dimensions=templateDimensions();
   if(action==="same-w"||action==="same-h"){
     const reference=selected[0];
-    selected.forEach((item)=>{
-      if(action==="same-w")item.w=Math.min(reference.w,dimensions.width-item.x);
-      else item.h=Math.min(reference.h,dimensions.height-item.y);
-    });
+    const sharedSize=Math.min(reference[action==="same-w"?"w":"h"],...selected.map((item)=>action==="same-w"?dimensions.width-item.x:dimensions.height-item.y));
+    selected.forEach((item)=>{if(action==="same-w")item.w=sharedSize;else item.h=sharedSize;});
   }else if(action==="left"){
     const x=Math.min(...selected.map((item)=>item.x));selected.forEach((item)=>item.x=x);
   }else if(action==="top"){
@@ -1397,7 +1394,8 @@ function performTemplateAlignment(action) {
     const first=ordered[0],last=ordered[ordered.length-1];
     const totalMiddle=ordered.slice(1,-1).reduce((sum,item)=>sum+item[size],0);
     const available=(last[axis]-(first[axis]+first[size]))-totalMiddle;
-    const gap=Math.max(0,available/(ordered.length-1));
+    const gap=available/(ordered.length-1);
+    if(gap<0){toast("พื้นที่ระหว่างกรอบไม่พอสำหรับกระจายระยะโดยไม่ซ้อนกัน","error");return;}
     let cursor=first[axis]+first[size];
     ordered.slice(1,-1).forEach((item)=>{item[axis]=cursor+gap;cursor=item[axis]+item[size];});
   }
