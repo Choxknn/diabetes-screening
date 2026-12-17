@@ -88,9 +88,103 @@ function findValidCandidates(raw) {
   return Array.from(found);
 }
 
+let cvPromise;
+function loadOpenCv() {
+  if (window.cv?.Mat) return Promise.resolve(window.cv);
+  if (!cvPromise) cvPromise = new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "https://docs.opencv.org/4.x/opencv.js";
+    script.async = true;
+    script.onload = () => {
+      const ready = () => {
+        if (window.cv?.Mat) resolve(window.cv);
+        else setTimeout(ready, 50);
+      };
+      ready();
+    };
+    script.onerror = () => reject(new Error("โหลดระบบตรวจจับขอบบัตรไม่สำเร็จ"));
+    document.head.appendChild(script);
+    setTimeout(() => reject(new Error("ระบบตรวจจับบัตรใช้เวลานานเกินไป")), 25000);
+  });
+  return cvPromise;
+}
+
+export async function detectAndRectifyThaiIdCard(source) {
+  const cv = await loadOpenCv();
+  const width = source.videoWidth || source.naturalWidth || source.width;
+  const height = source.videoHeight || source.naturalHeight || source.height;
+  if (!width || !height) return { found: false };
+  const input = cv.imread(source);
+  const gray = new cv.Mat();
+  const blurred = new cv.Mat();
+  const edges = new cv.Mat();
+  const contours = new cv.MatVector();
+  const hierarchy = new cv.Mat();
+  let best = null;
+  try {
+    cv.cvtColor(input, gray, cv.COLOR_RGBA2GRAY);
+    cv.GaussianBlur(gray, blurred, new cv.Size(5, 5), 0);
+    cv.Canny(blurred, edges, 55, 160);
+    const kernel = cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(5, 5));
+    cv.morphologyEx(edges, edges, cv.MORPH_CLOSE, kernel);
+    kernel.delete();
+    cv.findContours(edges, contours, hierarchy, cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE);
+    let bestArea = 0;
+    for (let i = 0; i < contours.size(); i++) {
+      const contour = contours.get(i);
+      const perimeter = cv.arcLength(contour, true);
+      const approx = new cv.Mat();
+      cv.approxPolyDP(contour, approx, 0.025 * perimeter, true);
+      if (approx.rows === 4 && cv.isContourConvex(approx)) {
+        const rect = cv.boundingRect(approx);
+        const ratio = rect.width > rect.height ? rect.width / rect.height : rect.height / rect.width;
+        const area = cv.contourArea(approx);
+        const frameArea = width * height;
+        if (ratio > 1.35 && ratio < 1.90 && area > frameArea * 0.055 && area > bestArea) {
+          const pts = [];
+          for (let p = 0; p < 4; p++) pts.push({ x: approx.intAt(p, 0), y: approx.intAt(p, 1) });
+          best = orderCardPoints(pts);
+          bestArea = area;
+        }
+      }
+      approx.delete();
+      contour.delete();
+    }
+    if (!best) return { found: false };
+    const srcPts = cv.matFromArray(4, 1, cv.CV_32FC2, best.flatMap(p => [p.x, p.y]));
+    const dstPts = cv.matFromArray(4, 1, cv.CV_32FC2, [0,0,1500,0,1500,945,0,945]);
+    const transform = cv.getPerspectiveTransform(srcPts, dstPts);
+    const warped = new cv.Mat();
+    cv.warpPerspective(input, warped, transform, new cv.Size(1500, 945), cv.INTER_CUBIC, cv.BORDER_REPLICATE);
+    const canvas = document.createElement("canvas");
+    canvas.width = 1500; canvas.height = 945;
+    cv.imshow(canvas, warped);
+    srcPts.delete(); dstPts.delete(); transform.delete(); warped.delete();
+    return { found: true, points: best, canvas, areaRatio: bestArea / frameArea };
+  } finally {
+    input.delete(); gray.delete(); blurred.delete(); edges.delete(); contours.delete(); hierarchy.delete();
+  }
+}
+
+function orderCardPoints(points) {
+  const sum = p => p.x + p.y;
+  const diff = p => p.x - p.y;
+  const tl = points.reduce((a,b)=>sum(a)<sum(b)?a:b);
+  const br = points.reduce((a,b)=>sum(a)>sum(b)?a:b);
+  const tr = points.reduce((a,b)=>diff(a)>diff(b)?a:b);
+  const bl = points.reduce((a,b)=>diff(a)<diff(b)?a:b);
+  return [tl,tr,br,bl];
+}
+
 export async function recognizeThaiIdCard(source, onProgress = () => {}) {
   const Tesseract = await import("https://esm.sh/tesseract.js@5.1.1");
-  const card = canvasOf(source);
+  let card;
+  let cardDetected = false;
+  try {
+    const located = await detectAndRectifyThaiIdCard(source);
+    if (located.found) { card = located.canvas; cardDetected = true; }
+  } catch (_error) {}
+  if (!card) card = canvasOf(source);
   const idBand = cropIdBand(card);
   const variants = [makeOcrVariant(idBand, "contrast"), makeOcrVariant(idBand, "binary")];
   const results = [];
@@ -155,6 +249,7 @@ export async function recognizeThaiIdCard(source, onProgress = () => {}) {
     confidence: unique ? unique[1].confidence : Math.max(0, ...results.map((item) => item.confidence)),
     votes: unique ? unique[1].votes : 0,
     ocrText,
-    textConfidence
+    textConfidence,
+    cardDetected
   };
 }
