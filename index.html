@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#f4f8fb">
+  <meta name="description" content="ระบบลงทะเบียนออกหน่วยตรวจคัดกรองเบาหวาน จัดการประวัติและพิมพ์เอกสาร">
+  <title>ScreenCare | ระบบออกหน่วยตรวจสุขภาพ</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./assets/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./styles.css">
+  <script src="./config.js"></script>
+</head>
+<body>
+  <div id="app">
+    <section class="boot-screen">
+      <div class="brand-mark">S</div>
+      <h1>ScreenCare</h1>
+      <p>กำลังเตรียมระบบ...</p>
+    </section>
+  </div>
+  <div id="toast-region" aria-live="polite" aria-atomic="true"></div>
+  <script type="module" src="./app.js"></script>
+  <script>
+    if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
+      window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {}));
+    }
+  </script>
+</body>
+</html>
