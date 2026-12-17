@@ -292,14 +292,15 @@ async function renderRegister() {
       </form></div>
       <div class="stack">
         <div class="card"><h3 class="section-title">วิธีสแกนด้วยมือถืออีกเครื่อง</h3>
-          <div class="scan-box"><div class="scan-icon">▣</div><strong>เปิดกล้องบนอุปกรณ์นี้</strong><p class="small-text">อนุญาตการใช้กล้อง ถ่ายภาพด้านหน้าบัตร แล้วให้ระบบ OCR อ่านเลขและข้อความภายในเครื่อง</p><button class="btn secondary" type="button" id="scan-open-side">เปิดกล้อง</button></div>
-          <div class="divider"></div><div class="small-text">การเชื่อมมือถือกับคอมพิวเตอร์ผ่าน QR/เครือข่ายท้องถิ่นยังอยู่ระหว่างพัฒนา รุ่นนี้สแกนจากกล้องของอุปกรณ์ที่เปิดหน้าเว็บ</div>
+          <div class="scan-box"><div class="scan-icon">▣</div><strong>เลือกอุปกรณ์สแกนบัตร</strong><p class="small-text">ใช้กล้องในอุปกรณ์นี้ หรือสร้าง QR Code เพื่อเปิดหน้าสแกนบนมือถืออีกเครื่อง</p><div class="button-row" style="justify-content:center"><button class="btn secondary" type="button" id="scan-open-side">กล้องเครื่องนี้</button><button class="btn primary" type="button" id="remote-scan-open">สแกนด้วยมือถืออีกเครื่อง</button></div></div>
+          <div class="divider"></div><div class="small-text">ลิงก์มือถือใช้ได้ครั้งเดียวและหมดอายุภายใน 5 นาที ภาพบัตรประมวลผลบนมือถือและไม่ถูกส่งขึ้นเซิร์ฟเวอร์</div>
         </div>
         <div class="card"><h3 class="section-title">การทำงานออฟไลน์</h3><p class="small-text">เมื่อไม่มีอินเทอร์เน็ต ระบบจะเข้ารหัสข้อมูลลงในคิวของอุปกรณ์นี้ และรอส่งเมื่อกลับมาออนไลน์ ต้องเข้าสู่ระบบด้วยบัญชีที่ได้รับอนุมัติแล้ว</p><span class="badge ${navigator.onLine?"success":"warning"}">${navigator.onLine?"เชื่อมต่อฐานข้อมูลได้":"กำลังทำงานออฟไลน์"}</span></div>
       </div>
     </div>`;
   $("#scan-open").onclick=openCamera;
   $("#scan-open-side").onclick=openCamera;
+  $("#remote-scan-open").onclick=()=>openRemoteScan($("#reg-event").value);
   $("#registration-form").onsubmit=submitRegistration;
 }
 async function openCamera() {
@@ -355,6 +356,61 @@ async function openCamera() {
       $("#ocr-progress",backdrop).textContent="ไม่สามารถโหลด OCR ได้ กรุณากรอกข้อมูลด้วยตนเอง";
     } finally {button.disabled=false;button.textContent="ถ่ายภาพและอ่านข้อความ";}
   };
+}
+async function openRemoteScan(eventId) {
+  if(!navigator.onLine){toast("ต้องออนไลน์เพื่อสร้าง QR Code สำหรับมือถือ","error");return;}
+  if(!eventId){toast("กรุณาเลือกรอบออกหน่วยก่อน","error");return;}
+  try{
+    const {data,error}=await db.functions.invoke("scan-bridge",{body:{action:"create",eventId}});
+    if(error||data?.error)throw new Error(data?.error||error.message);
+    const backdrop=document.createElement("div");
+    backdrop.className="modal-backdrop";
+    backdrop.innerHTML="<div class='modal'><div class='modal-head'><h3>สแกนด้วยมือถืออีกเครื่อง</h3><button class='icon-btn' id='remote-scan-close'>✕</button></div><div style='text-align:center'><div id='remote-qr-wrap' style='display:inline-grid;place-items:center;background:#fff;padding:12px;border:1px solid var(--line);border-radius:14px;min-height:250px;min-width:250px'></div><p class='small-text'>เปิดกล้องมือถือแล้วสแกน QR Code นี้</p></div><div class='field'><label>ลิงก์สำหรับเปิดบนมือถือ</label><input id='remote-scan-url' readonly></div><div class='button-row' style='margin-top:10px'><button class='btn secondary' id='remote-copy-link'>คัดลอกลิงก์</button><span class='badge warning' id='remote-scan-time'>หมดอายุใน 5 นาที</span></div><div class='notice' id='remote-scan-status' style='margin-top:13px'>รอมือถือสแกนบัตร...</div><div class='field' style='margin-top:12px'><label>ข้อความ OCR ที่มือถืออ่านได้</label><textarea id='remote-ocr-preview' rows='4' readonly placeholder='จะแสดงเมื่อมือถือส่งข้อมูลกลับมา'></textarea></div><div class='small-text'>เลขบัตรที่ได้รับจะถูกใส่ในช่องลงทะเบียน โปรดตรวจสอบก่อนบันทึก</div></div>";
+    document.body.appendChild(backdrop);
+    const urlInput=$("#remote-scan-url",backdrop);urlInput.value=data.scanUrl;
+    const qrWrap=$("#remote-qr-wrap",backdrop);
+    let timer=null,closed=false,seconds=300,finished=false;
+    const close=async()=>{
+      if(closed)return;closed=true;
+      if(timer)clearInterval(timer);
+      if(!finished)await db.functions.invoke("scan-bridge",{body:{action:"cancel",sessionId:data.sessionId}});
+      backdrop.remove();
+    };
+    $("#remote-scan-close",backdrop).onclick=close;
+    $("#remote-copy-link",backdrop).onclick=()=>{navigator.clipboard?.writeText(urlInput.value).then(()=>toast("คัดลอกลิงก์แล้ว","success")).catch(()=>{urlInput.select();document.execCommand("copy");toast("คัดลอกลิงก์แล้ว","success");});};
+    try{
+      const QR=await import("https://esm.sh/qrcode@1.5.4");
+      const canvas=document.createElement("canvas");
+      await QR.toCanvas(canvas,data.scanUrl,{width:230,margin:2,errorCorrectionLevel:"M"});
+      qrWrap.innerHTML="";qrWrap.appendChild(canvas);
+    }catch(error){
+      qrWrap.textContent="สร้าง QR Code ไม่สำเร็จ กรุณาคัดลอกลิงก์ด้านล่าง";
+    }
+    const poll=async()=>{
+      if(closed||finished)return;
+      try{
+        const result=await db.functions.invoke("scan-bridge",{body:{action:"poll",sessionId:data.sessionId}});
+        if(result.error||result.data?.error)throw result.error||new Error(result.data.error);
+        if(result.data?.status==="completed"){
+          finished=true;if(timer)clearInterval(timer);
+          const payload=result.data.payload||{};
+          $("#reg-national-id").value=payload.nationalId||"";
+          $("#remote-ocr-preview",backdrop).value=payload.ocrText||"";
+          $("#remote-scan-status",backdrop).className="notice good";
+          $("#remote-scan-status",backdrop).textContent="ได้รับข้อมูลจากมือถือแล้ว กรุณาตรวจสอบเลขบัตรและกรอกชื่อ-นามสกุลให้ครบ";
+          toast("ได้รับเลขบัตรจากมือถือแล้ว","success");
+        }else if(result.data?.status==="expired"||seconds<=0){
+          if(timer)clearInterval(timer);
+          $("#remote-scan-status",backdrop).className="notice warn";
+          $("#remote-scan-status",backdrop).textContent="QR Code หมดอายุ กรุณาปิดหน้าต่างแล้วสร้างใหม่";
+        }
+      }catch(error){
+        $("#remote-scan-status",backdrop).textContent="กำลังรอการเชื่อมต่อ: "+(error.message||"");
+      }
+    };
+    timer=setInterval(()=>{seconds-=2;$("#remote-scan-time",backdrop).textContent="เหลือ "+Math.max(0,Math.ceil(seconds/60))+" นาที";poll();},2000);
+    poll();
+  }catch(error){toast("สร้าง QR Code ไม่สำเร็จ: "+(error.message||"กรุณาลองใหม่"),"error");}
 }
 async function submitRegistration(event) {
   event.preventDefault();
