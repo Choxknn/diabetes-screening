@@ -847,20 +847,37 @@ function addTemplateField(key) {
 }
 function drawTemplate() {
   const paper=$("#template-paper"); if(!paper)return;
-  paper.innerHTML="<div class='small-text' style='position:absolute;left:8px;top:5px;color:#9aabb8;pointer-events:none'>A4 · 210 × 297 mm</div>"+state.templateElements.map((el)=>"<div class='paper-element "+(el.id===state.selectedElementId?"selected":"")+"' data-element-id='"+el.id+"' style='left:"+(el.x/210*100)+"%;top:"+(el.y/297*100)+"%;width:"+(el.w/210*100)+"%;height:"+(el.h/297*100)+"%;font-size:"+Math.max(8,el.fontSize||11)+"px'>"+esc(el.label)+"<span class='handle'></span></div>").join("");
+  paper.innerHTML="<div class='small-text' style='position:absolute;left:8px;top:5px;color:#9aabb8;pointer-events:none'>A4 · 210 × 297 mm</div>"+state.templateElements.map((el)=>"<div class='paper-element "+(el.id===state.selectedElementId?"selected":"")+"' data-element-id='"+el.id+"' style='left:"+(el.x/210*100)+"%;top:"+(el.y/297*100)+"%;width:"+(el.w/210*100)+"%;height:"+(el.h/297*100)+"%;font-size:"+Math.max(8,el.fontSize||11)+"px'>"+esc(el.label)+"<span class='handle' title='ลากเพื่อปรับขนาด'></span></div>").join("");
   paper.style.backgroundImage=state.templateBackgroundUrl && state.templateBackgroundType!=="application/pdf" ? "url('"+state.templateBackgroundUrl+"')" : "none";
   $$(".paper-element",paper).forEach((node)=>{
     node.addEventListener("pointerdown",(event)=>{
       event.preventDefault();
-      const id=node.dataset.elementId; state.selectedElementId=id; renderElementProperties(); drawTemplate();
-      const el=state.templateElements.find((item)=>item.id===id); const target=$("[data-element-id='"+id+"']",paper);
-      const rect=paper.getBoundingClientRect(); const startX=event.clientX,startY=event.clientY,startLeft=el.x,startTop=el.y;
+      const resize=event.target.classList.contains("handle");
+      const id=node.dataset.elementId;
+      state.selectedElementId=id; renderElementProperties(); drawTemplate();
+      const el=state.templateElements.find((item)=>item.id===id);
+      const target=$("[data-element-id='"+id+"']",paper);
+      const rect=paper.getBoundingClientRect();
+      const startX=event.clientX,startY=event.clientY;
+      const startLeft=el.x,startTop=el.y,startWidth=el.w,startHeight=el.h;
       target.setPointerCapture?.(event.pointerId);
       const move=(moveEvent)=>{
-        el.x=Math.max(0,Math.min(210-el.w,startLeft+(moveEvent.clientX-startX)/rect.width*210));
-        el.y=Math.max(0,Math.min(297-el.h,startTop+(moveEvent.clientY-startY)/rect.height*297));
-        target.style.left=(el.x/210*100)+"%";target.style.top=(el.y/297*100)+"%";
-        const x=$("#prop-x");const y=$("#prop-y");if(x)x.value=el.x.toFixed(1);if(y)y.value=el.y.toFixed(1);
+        const dx=(moveEvent.clientX-startX)/rect.width*210;
+        const dy=(moveEvent.clientY-startY)/rect.height*297;
+        if(resize){
+          el.w=Math.max(5,Math.min(210-startLeft,startWidth+dx));
+          el.h=Math.max(4,Math.min(297-startTop,startHeight+dy));
+          target.style.width=(el.w/210*100)+"%";
+          target.style.height=(el.h/297*100)+"%";
+          const w=$("#prop-w"),h=$("#prop-h");
+          if(w)w.value=el.w.toFixed(1);if(h)h.value=el.h.toFixed(1);
+        }else{
+          el.x=Math.max(0,Math.min(210-el.w,startLeft+dx));
+          el.y=Math.max(0,Math.min(297-el.h,startTop+dy));
+          target.style.left=(el.x/210*100)+"%";target.style.top=(el.y/297*100)+"%";
+          const x=$("#prop-x"),y=$("#prop-y");
+          if(x)x.value=el.x.toFixed(1);if(y)y.value=el.y.toFixed(1);
+        }
       };
       const up=()=>{window.removeEventListener("pointermove",move);window.removeEventListener("pointerup",up);};
       window.addEventListener("pointermove",move);window.addEventListener("pointerup",up);
