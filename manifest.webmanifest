@@ -1,0 +1,14 @@
+{
+  "name": "ScreenCare - Diabetes Screening",
+  "short_name": "ScreenCare",
+  "description": "ระบบลงทะเบียนและจัดการข้อมูลออกหน่วยตรวจคัดกรองเบาหวาน",
+  "lang": "th",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f4f8fb",
+  "theme_color": "#f4f8fb",
+  "icons": [
+    { "src": "./assets/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
