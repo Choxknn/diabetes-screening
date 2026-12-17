@@ -935,7 +935,7 @@ async function renderTemplates() {
     </div>`;
   drawTemplate();
   $("#template-size").value=state.currentTemplate.paper_size||"A4";
-  $("[data-add-field]").forEach((button)=>button.onclick=()=>addTemplateField(button.dataset.addField));
+  document.querySelectorAll("[data-add-field]").forEach((button)=>button.onclick=()=>addTemplateField(button.dataset.addField));
   $("#new-template").onclick=()=>{state.currentTemplate={id:null,name:"แบบฟอร์มใหม่",paper_size:"A4",orientation:"portrait",page_width_mm:210,page_height_mm:297,elements:[],background_storage_path:null,print_preferences:{}};state.templateElements=[];state.templateBackgroundUrl=null;state.templateBackgroundPath=null;state.templateBackgroundType=null;state.templateCanvasData=null;renderTemplates();};
   $("#sample-template").onclick=loadSampleTemplate;
   $("#template-size").onchange=()=>{
