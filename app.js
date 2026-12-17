@@ -16,7 +16,7 @@ const state = {
   user: null, profile: null, view: "dashboard", events: [], patients: [],
   printPrefs: {
     personal_fields: ["first_name","last_name","national_id","date_of_birth","age","sex","phone","address"],
-    include_latest_screening: false, leave_current_values_blank: true, auto_print_after_registration: true, copies: 1
+    include_latest_screening: false, leave_current_values_blank: true, auto_print_after_registration: true, copies: 1, paper_size: "A4"
   },
   currentPrint: null, currentTemplate: null, selectedPrintTemplate: "", selectedElementId: null,
   templateElements: [], templateBackgroundUrl: null, templateBackgroundType: null,
@@ -36,8 +36,40 @@ const fieldOptions = [
   ["full_name","ชื่อ-นามสกุล"],["first_name","ชื่อ"],["last_name","นามสกุล"],
   ["national_id","เลขประจำตัวประชาชน 13 หลัก"],["national_id_last4","เลขบัตร 4 หลักท้าย"],["date_of_birth","วันเกิด"],["age","อายุ"],
   ["phone","เบอร์โทรศัพท์"],["address","ที่อยู่"],["last_weight","น้ำหนักครั้งล่าสุด"],
-  ["last_glucose","น้ำตาลครั้งล่าสุด"],["last_bp","ความดันครั้งล่าสุด"],["current_blank","ช่องเขียนผลปีนี้"]
+  ["last_glucose","น้ำตาลครั้งล่าสุด"],["last_bp","ความดันครั้งล่าสุด"],["current_blank","ช่องเขียนผลปีนี้"],
+  ["event_title","ชื่อรอบออกหน่วย"],["event_date","วันที่ออกหน่วย"],["registration_date","วันที่ลงทะเบียน"],["sex","เพศ"],
+  ["custom_text","ข้อความอิสระ"],["screening_table","ตารางตรวจคัดกรอง"]
 ];
+const paperSizes = { A4:[210,297], A5:[148,210], A6:[105,148] };
+function getPaperDimensions(size="A4", orientation="portrait") {
+  const [baseW,baseH]=paperSizes[size]||paperSizes.A4;
+  return orientation==="landscape" ? {width:baseH,height:baseW} : {width:baseW,height:baseH};
+}
+function templateDimensions(template=state.currentTemplate) {
+  const fallback=getPaperDimensions(template?.paper_size||"A4",template?.orientation||"portrait");
+  return {width:Number(template?.page_width_mm)||fallback.width,height:Number(template?.page_height_mm)||fallback.height};
+}
+function hasScreeningResults(screening) {
+  return !!screening && Object.keys(screeningLabels).some((key)=>screening[key]!==null && screening[key]!==undefined && String(screening[key]).trim()!=="");
+}
+function thaiYear(value) {
+  if(!value)return "";
+  const date=new Date(value);
+  return Number.isNaN(date.getTime())?"":String(date.getFullYear()+543);
+}
+function buildScreeningTableMarkup(latest,includeLatest,leaveCurrentBlank,extraClass="") {
+  const showLatest=!!includeLatest && hasScreeningResults(latest);
+  const showCurrent=!!leaveCurrentBlank;
+  if(!showLatest && !showCurrent)return "";
+  const rows=Object.entries(screeningLabels).map(([key,label])=>{
+    let value=latest?.[key];
+    if(key==="fasting_status")value=({fasting:"งดอาหาร",not_fasting:"ไม่งดอาหาร",unknown:"ไม่ทราบ"})[value]||value;
+    return "<tr><td>"+label+"</td>"+(showLatest?"<td>"+esc(value===null||value===undefined||value===""?"—":value)+"</td>":"")+(showCurrent?"<td class='blank-line'></td>":"")+"</tr>";
+  }).join("");
+  return "<table class='print-table "+extraClass+"'><thead><tr><th>รายการตรวจ</th>"+
+    (showLatest?"<th>ผลตรวจล่าสุด (พ.ศ. "+thaiYear(latest.checked_at)+")</th>":"")+
+    (showCurrent?"<th>ผลตรวจปี "+(new Date().getFullYear()+543)+"</th>":"")+"</tr></thead><tbody>"+rows+"</tbody></table>";
+}
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
   "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
 }[char]));
@@ -569,7 +601,7 @@ async function getLatestScreening(patientId) {
   const {data}=await db.from("screenings").select("*").in("registration_id",registrations.map((row)=>row.id)).order("checked_at",{ascending:false}).limit(1);
   return data?.[0]||null;
 }
-function templateValue(key,p,latest,age) {
+function templateValue(key,p,latest,age,record,element) {
   const bp = latest && (latest.systolic_mmhg || latest.diastolic_mmhg)
     ? String(latest.systolic_mmhg || "—") + "/" + String(latest.diastolic_mmhg || "—") : "—";
   const values = {
@@ -585,15 +617,27 @@ function templateValue(key,p,latest,age) {
     last_weight: latest?.weight_kg ?? "—",
     last_glucose: latest?.glucose_mg_dl ?? "—",
     last_bp: bp,
-    current_blank: "________________"
+    current_blank: "________________",
+    event_title: record?.event?.title||"",
+    event_date: fmtDate(record?.event?.event_date),
+    registration_date: fmtDate(record?.registration?.registered_at||record?.registration?.created_at),
+    sex: ({female:"หญิง",male:"ชาย",other:"อื่น ๆ",unspecified:"ไม่ระบุ"})[p.sex]||"—",
+    custom_text: element?.label||""
   };
   return values[key] === undefined || values[key] === null ? "" : String(values[key]);
 }
-function buildTemplatePaper(template,p,latest,age,background) {
+function buildTemplatePaper(template,p,latest,age,background,record) {
+  const dimensions=templateDimensions(template);
   const backgroundMarkup = background
     ? "<img alt='' src='" + esc(background) + "' style='position:absolute;inset:0;width:100%;height:100%;object-fit:fill;pointer-events:none'>"
     : "";
   const elements = (template.elements || []).map((element) => {
+    if(element.key==="screening_table") {
+      const table=buildScreeningTableMarkup(latest,state.printPrefs.include_latest_screening,state.printPrefs.leave_current_values_blank,"template-screening-table");
+      if(!table)return "";
+      const tableStyle="position:absolute;left:"+Number(element.x||0)+"mm;top:"+Number(element.y||0)+"mm;width:"+Number(element.w||dimensions.width-20)+"mm;font-size:"+Number(element.fontSize||8)+"pt;line-height:1.2";
+      return "<div style=\""+tableStyle+"\">"+table+"</div>";
+    }
     const style = [
       "position:absolute",
       "left:" + Number(element.x || 0) + "mm",
@@ -606,9 +650,11 @@ function buildTemplatePaper(template,p,latest,age,background) {
       "overflow:hidden",
       "padding:0.5mm"
     ].join(";");
-    return "<div style='" + style + "'>" + esc(templateValue(element.key,p,latest,age)) + "</div>";
+    const value=templateValue(element.key,p,latest,age,record,element);
+    const label=element.show_label && element.key!=="custom_text" ? "<strong>"+esc(element.label)+": </strong>" : "";
+    return "<div style='" + style + "'>" + label + esc(value) + "</div>";
   }).join("");
-  return "<article class='print-paper' id='print-paper' style='position:relative;padding:0;overflow:hidden'>" +
+  return "<article class='print-paper' id='print-paper' data-paper-size='"+esc(template.paper_size||"A4")+"' style='position:relative;padding:0;overflow:hidden;width:"+dimensions.width+"mm;min-height:"+dimensions.height+"mm'>" +
     backgroundMarkup + elements + "</article>";
 }
 async function renderPrintPage() {
@@ -628,7 +674,7 @@ async function renderPrintPage() {
   };
   let templates=[];
   if(navigator.onLine){
-    const result=await db.from("print_templates").select("id,name,elements,background_storage_path,is_default").order("updated_at",{ascending:false});
+    const result=await db.from("print_templates").select("id,name,elements,background_storage_path,is_default,paper_size,page_width_mm,page_height_mm,orientation").order("updated_at",{ascending:false});
     if(!result.error)templates=result.data||[];
   }
   const chosenTemplate=templates.find((item)=>item.id===state.selectedPrintTemplate) ||
@@ -654,28 +700,20 @@ async function renderPrintPage() {
   }
   let paperMarkup="";
   if(chosenTemplate){
-    paperMarkup=buildTemplatePaper(chosenTemplate,p,state.printPrefs.include_latest_screening?latest:null,age,backgroundUrl);
+    paperMarkup=buildTemplatePaper(chosenTemplate,p,latest,age,backgroundUrl,record);
   } else {
     const personalMarkup=personalFields.filter(([key])=>state.printPrefs.personal_fields.includes(key)).map(([key,label])=>{
       return "<div class='print-field'><span>"+label+"</span><strong>"+esc(valueMap[key]||"—")+"</strong></div>";
     }).join("");
-    let historyMarkup="";
-    if(state.printPrefs.include_latest_screening){
-      const rows=Object.entries(screeningLabels).map(([key,label])=>{
-        let val=latest?.[key];
-        if(key==="fasting_status")val=({fasting:"งดอาหาร",not_fasting:"ไม่งดอาหาร",unknown:"ไม่ทราบ"})[val]||val;
-        const blankCell=state.printPrefs.leave_current_values_blank?"<td class='blank-line'></td>":"";
-        return "<tr><td>"+label+"</td><td>"+esc(val===null||val===undefined?"—":val)+"</td>"+blankCell+"</tr>";
-      }).join("");
-      historyMarkup="<h3 style='font-size:12pt;margin:9mm 0 2mm'>ตารางเปรียบเทียบผลตรวจ</h3><table class='print-table'><thead><tr><th>รายการตรวจ</th><th>ผลครั้งล่าสุด</th>"+
-        (state.printPrefs.leave_current_values_blank?"<th>ผลตรวจปีปัจจุบัน</th>":"")+
-        "</tr></thead><tbody>"+rows+"</tbody></table><p style='font-size:9pt;margin-top:3mm'>วันที่ตรวจครั้งล่าสุด: "+(latest?fmtDate(latest.checked_at):"ยังไม่มีข้อมูลผลตรวจย้อนหลัง")+"</p>";
-    }
-    paperMarkup="<article class='print-paper' id='print-paper'><h2>ใบบันทึกข้อมูลผู้รับบริการ</h2><p class='sub'>ออกหน่วยตรวจคัดกรองเบาหวาน · "+esc(record.event?.title||"")+"</p><div class='print-grid'>"+
+    const tableMarkup=buildScreeningTableMarkup(latest,state.printPrefs.include_latest_screening,state.printPrefs.leave_current_values_blank);
+    const historyMarkup=tableMarkup?"<h3 style='font-size:12pt;margin:9mm 0 2mm'>ตารางตรวจคัดกรองและเปรียบเทียบผล</h3>"+tableMarkup+(hasScreeningResults(latest)?"<p style='font-size:9pt;margin-top:3mm'>วันที่ตรวจล่าสุด: "+fmtDate(latest.checked_at)+"</p>":""):"";
+    const standardDimensions=getPaperDimensions(state.printPrefs.paper_size||"A4");
+    paperMarkup="<article class='print-paper' id='print-paper' data-paper-size='"+esc(state.printPrefs.paper_size||"A4")+"' style='width:"+standardDimensions.width+"mm;min-height:"+standardDimensions.height+"mm'><h2>ใบบันทึกข้อมูลผู้รับบริการ</h2><p class='sub'>ออกหน่วยตรวจคัดกรองเบาหวาน · "+esc(record.event?.title||"")+"</p><div class='print-grid'>"+
       personalMarkup+"</div>"+historyMarkup+
       "<div style='display:flex;justify-content:space-between;margin-top:18mm;font-size:10pt'><div style='text-align:center;width:42%'>ลงชื่อผู้รับบริการ<br><br>........................................</div><div style='text-align:center;width:42%'>ลงชื่อเจ้าหน้าที่<br><br>........................................</div></div></article>";
   }
-  const templateOptions="<option value=''>ใบบันทึกมาตรฐาน</option>"+templates.map((item)=>"<option value='"+item.id+"' "+(chosenTemplate?.id===item.id?"selected":"")+">"+esc(item.name)+"</option>").join("");
+  const templateOptions="<option value=''>ใบบันทึกมาตรฐาน</option>"+templates.map((item)=>"<option value='"+item.id+"' "+(chosenTemplate?.id===item.id?"selected":"")+">"+esc(item.name)+" ("+(item.paper_size||"A4")+")</option>").join("");
+  const paperSize=chosenTemplate?.paper_size||state.printPrefs.paper_size||"A4";
   const queuedNotice=record.queued?"<div class='notice warn no-print' style='margin-bottom:15px'>ข้อมูลนี้บันทึกไว้ในอุปกรณ์และยังไม่ถูกส่งเข้าฐานข้อมูลส่วนกลาง จะแสดงสถานะรอซิงก์จนกว่าจะออนไลน์</div>":"";
   const fieldChecks=personalFields.map(([key,label])=>"<label class='checkbox-row'><input type='checkbox' data-print-field='"+key+"' "+(state.printPrefs.personal_fields.includes(key)?"checked":"")+"> "+label+"</label>").join("");
   container.innerHTML=
@@ -684,6 +722,7 @@ async function renderPrintPage() {
     "<div class='grid two-col no-print' style='align-items:start;margin-bottom:16px'>"+
       "<div class='card'><h3 class='section-title'>ตั้งค่าข้อมูลที่จะพิมพ์</h3><div class='stack'>"+
         "<div class='field'><label>เลือกแบบฟอร์ม</label><select id='print-template'>"+templateOptions+"</select></div>"+
+        "<div class='field'><label>ขนาดกระดาษ</label><select id='print-paper-size' "+(chosenTemplate?"disabled":"")+"><option value='A4' "+(paperSize==="A4"?"selected":"")+">A4</option><option value='A5' "+(paperSize==="A5"?"selected":"")+">A5</option><option value='A6' "+(paperSize==="A6"?"selected":"")+">A6</option></select>"+(chosenTemplate?"<div class='hint'>ขนาดกระดาษของแบบฟอร์มนี้แก้ได้ในเมนูออกแบบเอกสาร</div>":"")+"</div>"+
         (chosenTemplate?"<div class='notice'>กำลังใช้แบบฟอร์ม: "+esc(chosenTemplate.name)+" · จัดตำแหน่งตามแม่แบบที่บันทึกไว้</div>":"")+
         fieldChecks+
         "<div class='divider'></div>"+
@@ -707,11 +746,18 @@ async function renderPrintPage() {
   $("#include-history").onchange=()=>{state.printPrefs.include_latest_screening=$("#include-history").checked;renderPrintPage();};
   $("#blank-current").onchange=()=>{state.printPrefs.leave_current_values_blank=$("#blank-current").checked;renderPrintPage();};
   $("#print-template").onchange=()=>{state.selectedPrintTemplate=$("#print-template").value;renderPrintPage();};
+  $("#print-paper-size").onchange=()=>{state.printPrefs.paper_size=$("#print-paper-size").value;renderPrintPage();};
   $("#save-print-prefs").onclick=async()=>{
     state.printPrefs.copies=Math.min(5,Math.max(1,Number($("#print-copies").value)||1));
     try{await savePrintPrefs();toast("บันทึกค่าการพิมพ์แล้ว","success");}catch(error){toast(error.message,"error");}
   };
   $("#print-now").onclick=()=>{
+    const paper=$("#print-paper");
+    const printSize=paper?.dataset.paperSize||"A4";
+    const dims=getPaperDimensions(printSize);
+    let printStyle=$("#dynamic-print-page-size");
+    if(!printStyle){printStyle=document.createElement("style");printStyle.id="dynamic-print-page-size";document.head.appendChild(printStyle);}
+    printStyle.textContent="@media print{@page{size:"+dims.width+"mm "+dims.height+"mm;margin:0}.print-paper{width:"+dims.width+"mm!important;min-height:"+dims.height+"mm!important}}";
     const copies=Math.min(5,Math.max(1,Number($("#print-copies")?.value)||state.printPrefs.copies||1));
     const current=$("#print-paper");
     const extraPages=[];
