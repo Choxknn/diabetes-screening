@@ -19,12 +19,14 @@ jobs:
         run: |
           node --input-type=module --check < app.js
           node --input-type=module --check < scan.js
+          node --input-type=module --check < ocr-utils.js
       - name: Verify required static files
         run: |
           test -f index.html
           test -f app.js
           test -f scan.html
           test -f scan.js
+          test -f ocr-utils.js
           test -f config.js
           test -f sw.js
           test -f manifest.webmanifest
