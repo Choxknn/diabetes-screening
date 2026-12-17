@@ -312,8 +312,8 @@ async function renderEvents() {
       toast("สร้างรอบออกหน่วยแล้ว","success"); await refreshEvents(); await renderEvents();
     };
   }
-  $("[data-register-event]").forEach(button=>button.onclick=()=>{state.preselectedEvent=button.dataset.registerEvent;setView("register");});
-  $("[data-delete-event]").forEach(button=>button.onclick=async()=>{
+  Array.from(container.querySelectorAll("[data-register-event]")).forEach(button=>button.onclick=()=>{state.preselectedEvent=button.dataset.registerEvent;setView("register");});
+  Array.from(container.querySelectorAll("[data-delete-event]")).forEach(button=>button.onclick=async()=>{
     if(!canAdmin()){toast("เฉพาะเจ้าของระบบหรือผู้ดูแลที่ลบรอบออกหน่วยได้","error");return;}
     const eventId=button.dataset.deleteEvent;
     const eventRecord=state.events.find((item)=>item.id===eventId);
