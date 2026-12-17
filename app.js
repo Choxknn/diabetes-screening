@@ -284,6 +284,22 @@ function thDigits(text) {
   const map={"๐":"0","๑":"1","๒":"2","๓":"3","๔":"4","๕":"5","๖":"6","๗":"7","๘":"8","๙":"9"};
   return String(text||"").replace(/[๐-๙]/g,(d)=>map[d]||d);
 }
+function parseThaiNameFromOcr(raw) {
+  const lines=thDigits(raw).split(/[\\r\\n]+/).map(line=>line.trim()).filter(Boolean);
+  for(const line of lines){
+    const clean=line.replace(/ชื่อตัวและชื่อสกุล|ชื่อ-นามสกุล|Name and Last name/gi," ").trim();
+    const match=clean.match(/(นางสาว|เด็กชาย|เด็กหญิง|นาย|นาง)\\s*([ก-๙]{2,30})\\s+([ก-๙]{2,40})/);
+    if(match){
+      const prefix=match[1];
+      return {
+        firstName:match[2],
+        lastName:match[3].trim(),
+        sex:(prefix==="นางสาว"||prefix==="นาง"||prefix==="เด็กหญิง")?"female":"male"
+      };
+    }
+  }
+  return null;
+}
 async function renderRegister() {
   await refreshEvents();
   const openEvents=state.events.filter((event)=>event.status==="open" || event.status==="planned");
@@ -361,11 +377,14 @@ async function openCamera() {
         if(partial)$("#reg-national-id").value=partial;
         toast("อ่านเลขบัตรไม่ครบ กรุณากรอกหรือตรวจแก้ด้วยตนเอง","error");
       }
-      const nameInput=$("input[name=first_name]");
-      if (result.data.text && !nameInput.value) {
-        // OCR text is shown for review only; do not guess Thai name segmentation automatically.
-        $("#ocr-progress",backdrop).textContent="อ่านข้อความเสร็จแล้ว โปรดตรวจชื่อ-นามสกุลจากบัตรและกรอกด้วยตนเอง";
-      } else $("#ocr-progress",backdrop).textContent="อ่านข้อความเสร็จแล้ว ตรวจสอบข้อมูลก่อนบันทึก";
+      const parsedName=parseThaiNameFromOcr(text);
+      if(parsedName){
+        if(!$("input[name=first_name]").value)$("input[name=first_name]").value=parsedName.firstName;
+        if(!$("input[name=last_name]").value)$("input[name=last_name]").value=parsedName.lastName;
+        if($("select[name=sex]").value==="unspecified")$("select[name=sex]").value=parsedName.sex;
+        $("#ocr-progress",backdrop).textContent="อ่านเลขบัตรและแนะนำชื่อได้แล้ว กรุณาตรวจสอบชื่อและนามสกุล";
+      }else $("#ocr-progress",backdrop).textContent="อ่านข้อความเสร็จแล้ว กรุณาตรวจชื่อ-นามสกุลจากบัตร";
+
     } catch(error) {
       toast("OCR ไม่สำเร็จ: "+error.message,"error");
       $("#ocr-progress",backdrop).textContent="ไม่สามารถโหลด OCR ได้ กรุณากรอกข้อมูลด้วยตนเอง";
@@ -414,8 +433,14 @@ async function openRemoteScan(eventId) {
           const payload=result.data.payload||{};
           $("#reg-national-id").value=payload.nationalId||"";
           $("#remote-ocr-preview",backdrop).value=payload.ocrText||"";
+          const parsedName=parseThaiNameFromOcr(payload.ocrText||"");
+          if(parsedName){
+            if(!$("input[name=first_name]").value)$("input[name=first_name]").value=parsedName.firstName;
+            if(!$("input[name=last_name]").value)$("input[name=last_name]").value=parsedName.lastName;
+            if($("select[name=sex]").value==="unspecified")$("select[name=sex]").value=parsedName.sex;
+          }
           $("#remote-scan-status",backdrop).className="notice good";
-          $("#remote-scan-status",backdrop).textContent="ได้รับข้อมูลจากมือถือแล้ว กรุณาตรวจสอบเลขบัตรและกรอกชื่อ-นามสกุลให้ครบ";
+          $("#remote-scan-status",backdrop).textContent=parsedName?"ได้รับเลขบัตรและแนะนำชื่อแล้ว กรุณาตรวจสอบก่อนบันทึก":"ได้รับเลขบัตรแล้ว กรุณาตรวจชื่อ-นามสกุลด้วยตนเอง";
           toast("ได้รับเลขบัตรจากมือถือแล้ว","success");
         }else if(result.data?.status==="expired"||seconds<=0){
           if(timer)clearInterval(timer);
