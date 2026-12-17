@@ -467,9 +467,9 @@ async function openCamera() {
         toast("อ่านเลขบัตรและเติมข้อมูลแล้ว","success");
         setTimeout(()=>field.classList.remove("ocr-valid"),3500);
       }else if(result.suggestion){
-        field.value=result.suggestion;field.classList.remove("ocr-valid");field.classList.add("ocr-review");
+        field.classList.remove("ocr-valid");field.classList.add("ocr-review");
         $("#ocr-progress",backdrop).className="notice warn";
-        $("#ocr-progress",backdrop).textContent="พบเลขที่อาจเป็นเลขบัตร แต่ยังไม่มั่นใจพอ กรุณาตรวจทุกหลักก่อนลงทะเบียน ระบบจะลองอ่านซ้ำ";
+        $("#ocr-progress",backdrop).textContent="อ่านได้เลขที่อาจเป็นไปได้ แต่ยังไม่ยืนยัน จึงยังไม่เติมลงแบบฟอร์ม กรุณาสแกนซ้ำหรือกรอกเลขจากบัตรจริง";
       }else{
         $("#ocr-progress",backdrop).className="notice warn";
         $("#ocr-progress",backdrop).textContent="ยังอ่านเลขได้ไม่ชัดหรือเลขตรวจสอบไม่ผ่าน กรุณาจัดบัตรให้ชัด ระบบจะลองใหม่อัตโนมัติ";
