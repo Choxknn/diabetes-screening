@@ -1010,7 +1010,7 @@ async function renderPatients() {
         ? "<span>"+esc(p.nationalId)+"</span> <button class='btn secondary small' data-patient-action='hide-id' data-patient-id='"+p.id+"'>ซ่อน</button>"
         : "<span>•••••••••"+esc(p.national_id_last4||"----")+"</span> <button class='btn secondary small' data-patient-action='reveal-id' data-patient-id='"+p.id+"'>แสดงเต็ม</button>";
       return "<tr><td><strong>"+esc(p.first_name+" "+p.last_name)+"</strong></td><td>"+nationalIdCell+"</td><td>"+fmtDate(p.date_of_birth)+"</td><td>"+esc(({female:"หญิง",male:"ชาย",other:"อื่น ๆ",unspecified:"ไม่ระบุ"})[p.sex]||"ไม่ระบุ")+"</td><td>"+esc(p.phone||"—")+"</td>"+
-      "<td><div class='button-row' style='gap:5px'><button class='btn secondary small' data-patient-action='view' data-patient-id='"+p.id+"'>ดูข้อมูล</button><button class='btn secondary small' data-patient-action='edit' data-patient-id='"+p.id+"'>แก้ไข</button><button class='btn primary small' data-patient-action='print' data-patient-id='"+p.id+"'>พิมพ์</button>"+(canAdmin()?"<button class='btn danger small' data-patient-action='delete' data-patient-id='"+p.id+"'>ลบ</button>":"")</div></td></tr>";
+      "<td><div class='button-row' style='gap:5px'><button class='btn secondary small' data-patient-action='view' data-patient-id='"+p.id+"'>ดูข้อมูล</button><button class='btn secondary small' data-patient-action='edit' data-patient-id='"+p.id+"'>แก้ไข</button><button class='btn primary small' data-patient-action='print' data-patient-id='"+p.id+"'>พิมพ์</button>"+(canAdmin()?"<button class='btn danger small' data-patient-action='delete' data-patient-id='"+p.id+"'>ลบ</button>":"")+"</div></td></tr>";
     }).join(""):"<tr><td colspan='6' class='empty-state'>ไม่พบข้อมูล</td></tr>";
   };
   draw();
