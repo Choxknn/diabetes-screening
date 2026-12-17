@@ -643,7 +643,8 @@ function buildTemplatePaper(template,p,latest,age,background,record) {
       const table=buildScreeningTableMarkup(latest,state.printPrefs.include_latest_screening,state.printPrefs.leave_current_values_blank,"template-screening-table");
       if(!table)return "";
       const tableStyle="position:absolute;left:"+Number(element.x||0)+"mm;top:"+Number(element.y||0)+"mm;width:"+Number(element.w||dimensions.width-20)+"mm;font-size:"+Number(element.fontSize||8)+"pt;line-height:1.2";
-      return "<div style=\""+tableStyle+"\">"+table+"</div>";
+      const tableHeading=element.show_label?"<div style='font-weight:700;margin-bottom:1.5mm'>"+esc(element.label)+"</div>":"";
+      return "<div style=\""+tableStyle+"\">"+tableHeading+table+"</div>";
     }
     const style = [
       "position:absolute",
@@ -1243,7 +1244,7 @@ function drawTemplate() {
     const label=el.show_label&&el.key!=="custom_text"&&el.key!=="screening_table"
       ? "<span class='template-preview-label'>"+esc(el.label)+": </span>" : "";
     const content=el.key==="screening_table"
-      ? templateScreeningPreviewTable()
+      ? (el.show_label?"<div class='template-preview-label'>"+esc(el.label)+"</div>":"")+templateScreeningPreviewTable()
       : label+templatePreviewValue(el);
     const classes="paper-element "+(selected&&!preview?"selected ":"")+(el.key==="screening_table"?"template-table-element ":"")+(el.locked_size?"locked-size":"");
     return "<div class='"+classes+"' data-element-id='"+el.id+"' style='"+style+"'>"+content+(!preview?"<span class='handle' title='ลากเพื่อปรับขนาด'></span>":"")+"</div>";
@@ -1410,7 +1411,7 @@ function renderElementProperties() {
   box.innerHTML=`
     <div class="field"><label>ชื่อกรอบ / ข้อความอิสระ</label><input id="prop-label" value="${esc(el.label)}"></div>
     <div class="field"><label>เชื่อมกับข้อมูล</label><select id="prop-key">${fieldOptions.map(([key,label])=>"<option value='"+key+"' "+(el.key===key?"selected":"")+">"+label+"</option>").join("")}</select></div>
-    ${el.key!=="custom_text"&&el.key!=="screening_table"?"<label class='checkbox-row'><input id='prop-show-label' type='checkbox' "+(el.show_label?"checked":"")+"> แสดง/ซ่อนชื่อกรอบบนเอกสาร</label>":""}
+    ${el.key!=="custom_text"?"<label class='checkbox-row'><input id='prop-show-label' type='checkbox' "+(el.show_label?"checked":"")+"> แสดง/ซ่อนชื่อกรอบบนเอกสาร</label>":""}
     <label class="checkbox-row"><input id="prop-locked-size" type="checkbox" ${el.locked_size?"checked":""}> ล็อกขนาดกรอบ ไม่ให้ยืด/หด</label>
     <div class="form-grid"><div class="field"><label>X (mm)</label><input id="prop-x" type="number" min="0" max="${dimensions.width}" step=".5" value="${el.x.toFixed(1)}"></div><div class="field"><label>Y (mm)</label><input id="prop-y" type="number" min="0" max="${dimensions.height}" step=".5" value="${el.y.toFixed(1)}"></div>
     <div class="field"><label>กว้าง (mm)</label><input id="prop-w" type="number" min="5" max="${dimensions.width}" step=".5" value="${el.w}"></div><div class="field"><label>สูง (mm)</label><input id="prop-h" type="number" min="4" max="${dimensions.height}" step=".5" value="${el.h}"></div></div>
