@@ -714,6 +714,10 @@ async function renderPrintPage() {
   }
   const templateOptions="<option value=''>ใบบันทึกมาตรฐาน</option>"+templates.map((item)=>"<option value='"+item.id+"' "+(chosenTemplate?.id===item.id?"selected":"")+">"+esc(item.name)+" ("+(item.paper_size||"A4")+")</option>").join("");
   const paperSize=chosenTemplate?.paper_size||state.printPrefs.paper_size||"A4";
+  const activePaperDimensions=chosenTemplate?templateDimensions(chosenTemplate):getPaperDimensions(paperSize);
+  let dynamicPageStyle=$("#dynamic-print-page-size");
+  if(!dynamicPageStyle){dynamicPageStyle=document.createElement("style");dynamicPageStyle.id="dynamic-print-page-size";document.head.appendChild(dynamicPageStyle);}
+  dynamicPageStyle.textContent="@media print{@page{size:"+activePaperDimensions.width+"mm "+activePaperDimensions.height+"mm;margin:0}.print-paper{width:"+activePaperDimensions.width+"mm!important;min-height:"+activePaperDimensions.height+"mm!important}}";
   const queuedNotice=record.queued?"<div class='notice warn no-print' style='margin-bottom:15px'>ข้อมูลนี้บันทึกไว้ในอุปกรณ์และยังไม่ถูกส่งเข้าฐานข้อมูลส่วนกลาง จะแสดงสถานะรอซิงก์จนกว่าจะออนไลน์</div>":"";
   const fieldChecks=personalFields.map(([key,label])=>"<label class='checkbox-row'><input type='checkbox' data-print-field='"+key+"' "+(state.printPrefs.personal_fields.includes(key)?"checked":"")+"> "+label+"</label>").join("");
   container.innerHTML=
@@ -754,7 +758,7 @@ async function renderPrintPage() {
   $("#print-now").onclick=()=>{
     const paper=$("#print-paper");
     const printSize=paper?.dataset.paperSize||"A4";
-    const dims=getPaperDimensions(printSize);
+    const dims=chosenTemplate?templateDimensions(chosenTemplate):getPaperDimensions(printSize);
     let printStyle=$("#dynamic-print-page-size");
     if(!printStyle){printStyle=document.createElement("style");printStyle.id="dynamic-print-page-size";document.head.appendChild(printStyle);}
     printStyle.textContent="@media print{@page{size:"+dims.width+"mm "+dims.height+"mm;margin:0}.print-paper{width:"+dims.width+"mm!important;min-height:"+dims.height+"mm!important}}";
