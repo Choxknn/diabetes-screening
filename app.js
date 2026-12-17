@@ -341,7 +341,17 @@ async function renderEvents() {
     }
   });
 }
-function validateThaiId(id) {
+function normalizeThaiNationalId(value) {
+  const digitMap = {
+    "๐":"0","๑":"1","๒":"2","๓":"3","๔":"4","๕":"5","๖":"6","๗":"7","๘":"8","๙":"9",
+    "٠":"0","١":"1","٢":"2","٣":"3","٤":"4","٥":"5","٦":"6","٧":"7","٨":"8","٩":"9",
+    "۰":"0","۱":"1","۲":"2","۳":"3","۴":"4","۵":"5","۶":"6","۷":"7","۸":"8","۹":"9",
+    "０":"0","１":"1","２":"2","３":"3","４":"4","５":"5","６":"6","７":"7","８":"8","９":"9"
+  };
+  return String(value ?? "").replace(/[๐-๙٠-٩۰-۹０-９]/g,(digit)=>digitMap[digit]||digit).replace(/[^0-9]/g,"").slice(0,13);
+}
+function validateThaiId(value) {
+  const id=normalizeThaiNationalId(value);
   if (!/^\d{13}$/.test(id)) return false;
   const sum=id.slice(0,12).split("").reduce((total,digit,index)=>total+Number(digit)*(13-index),0);
   return (11-(sum%11))%10===Number(id[12]);
@@ -378,7 +388,7 @@ async function renderRegister() {
         <div class="field"><label>เลือกรอบออกหน่วย *</label><select name="event_id" id="reg-event" required>${openEvents.map((event)=>"<option value='"+event.id+"' "+(chosen===event.id?"selected":"")+">"+esc(event.title)+" · "+fmtDate(event.event_date)+"</option>").join("")}</select></div>
         <div class="divider"></div>
         <div class="row space-between"><h3 class="section-title" style="margin:0">ข้อมูลจากบัตรประชาชน</h3><span class="badge info">OCR เลขบัตร + ตรวจสอบเลข</span></div>
-        <div class="field"><label>เลขประจำตัวประชาชน 13 หลัก *</label><div class="id-entry"><input id="reg-national-id" inputmode="numeric" maxlength="13" autocomplete="off" required placeholder="กรอกเลข 13 หลัก"><button class="btn secondary" type="button" id="scan-open">▣ สแกนบัตร</button></div><span class="hint">OCR อ่านเลขบัตรเฉพาะบริเวณเลข 13 หลักและตรวจเลขตรวจสอบก่อนกรอก ชื่อ-นามสกุลให้ตรวจจากบัตรจริง ไม่เก็บภาพบัตรโดยอัตโนมัติ</span></div>
+        <div class="field"><label>เลขประจำตัวประชาชน 13 หลัก *</label><div class="id-entry"><input id="reg-national-id" inputmode="numeric" maxlength="32" autocomplete="off" required placeholder="กรอกเลข 13 หลัก"><button class="btn secondary" type="button" id="scan-open">▣ สแกนบัตร</button></div><span class="hint">OCR อ่านเลขบัตรเฉพาะบริเวณเลข 13 หลักและตรวจเลขตรวจสอบก่อนกรอก ชื่อ-นามสกุลให้ตรวจจากบัตรจริง ไม่เก็บภาพบัตรโดยอัตโนมัติ</span></div>
         <div class="form-grid"><div class="field"><label>ชื่อ *</label><input name="first_name" required maxlength="120"></div><div class="field"><label>นามสกุล *</label><input name="last_name" required maxlength="120"></div>
         <div class="field"><label>วันเกิด</label><input name="date_of_birth" type="date"></div><div class="field"><label>เพศ</label><select name="sex"><option value="unspecified">ไม่ระบุ</option><option value="female">หญิง</option><option value="male">ชาย</option><option value="other">อื่น ๆ</option></select></div>
         <div class="field"><label>เบอร์โทรศัพท์</label><input name="phone" inputmode="tel" maxlength="30"></div><div class="field"><label>รหัสไปรษณีย์</label><input name="postal_code" maxlength="10"></div></div>
@@ -395,6 +405,18 @@ async function renderRegister() {
         <div class="card"><h3 class="section-title">การทำงานออฟไลน์</h3><p class="small-text">เมื่อไม่มีอินเทอร์เน็ต ระบบจะเข้ารหัสข้อมูลลงในคิวของอุปกรณ์นี้ และรอส่งเมื่อกลับมาออนไลน์ ต้องเข้าสู่ระบบด้วยบัญชีที่ได้รับอนุมัติแล้ว</p><span class="badge ${navigator.onLine?"success":"warning"}">${navigator.onLine?"เชื่อมต่อฐานข้อมูลได้":"กำลังทำงานออฟไลน์"}</span></div>
       </div>
     </div>`;
+  const nationalIdInput=$("#reg-national-id");
+  nationalIdInput.addEventListener("input",()=>{
+    const cursor=nationalIdInput.selectionStart??nationalIdInput.value.length;
+    const normalizedBefore=normalizeThaiNationalId(nationalIdInput.value.slice(0,cursor));
+    const normalized=normalizeThaiNationalId(nationalIdInput.value);
+    if(nationalIdInput.value!==normalized){
+      nationalIdInput.value=normalized;
+      const nextCursor=Math.min(normalized.length,normalizedBefore.length);
+      nationalIdInput.setSelectionRange(nextCursor,nextCursor);
+    }
+    nationalIdInput.classList.remove("ocr-valid","ocr-review");
+  });
   $("#scan-open").onclick=openCamera;
   $("#scan-open-side").onclick=openCamera;
   $("#remote-scan-open").onclick=()=>openRemoteScan($("#reg-event").value);
@@ -589,8 +611,10 @@ async function submitRegistration(event) {
   event.preventDefault();
   const form=event.currentTarget;
   const values=Object.fromEntries(new FormData(form).entries());
-  const nationalId=$("#reg-national-id").value.replace(/\D/g,"");
-  if(!validateThaiId(nationalId)){toast("เลขประจำตัวประชาชนไม่ถูกต้อง กรุณาตรวจสอบ","error");return;}
+  const nationalId=normalizeThaiNationalId($("#reg-national-id").value);
+  $("#reg-national-id").value=nationalId;
+  if(nationalId.length!==13){toast("กรุณากรอกเลขบัตรประชาชนให้ครบ 13 หลัก","error");$("#reg-national-id").focus();return;}
+  if(!validateThaiId(nationalId)){toast("เลขบัตรประชาชนไม่ผ่านการตรวจสอบหลักที่ 13 กรุณาตรวจเลขจากบัตรอีกครั้ง","error");$("#reg-national-id").focus();return;}
   if(!values.event_id){toast("กรุณาสร้างหรือเลือกรอบออกหน่วยก่อน","error");return;}
   const submit=$("button[type=submit]",form); submit.disabled=true; submit.textContent="กำลังบันทึก...";
   const address={raw:values.address_text||"",postal_code:values.postal_code||""};
