@@ -982,7 +982,7 @@ async function openPatientDetails(patientId) {
     $("#patient-detail-content",backdrop).innerHTML=
       "<div class='grid two-col'><div class='card' style='box-shadow:none'><div class='small-text'>ชื่อ-นามสกุล</div><strong>"+esc(patient.first_name+" "+patient.last_name)+"</strong>"+
       "<div class='divider'></div><div class='small-text'>เลขประจำตัวประชาชน</div><strong>"+esc(fullNationalId||("•••••••••"+(patient.national_id_last4||"----")))+"</strong>"+
-      "<div class='divider'></div><div class='small-text'>วันเกิด / อายุ</div><strong>"+fmtDate(patient.date_of_birth)+" · "+(age===null?"—":age+" ปี")+"</strong>"+
+      "<div class='divider'></div><div class='small-text'>วันเกิด / อายุ</div><strong>"+fmtDate(patient.date_of_birth)+" · "+(age===null?"—":String(age))+"</strong>"+
       "<div class='divider'></div><div class='small-text'>เพศ / เบอร์โทรศัพท์</div><strong>"+esc(({female:"หญิง",male:"ชาย",other:"อื่น ๆ",unspecified:"ไม่ระบุ"})[patient.sex]||"ไม่ระบุ")+" · "+esc(patient.phone||"—")+"</strong></div>"+
       "<div class='card' style='box-shadow:none'><div class='small-text'>ที่อยู่</div><strong>"+esc(address.raw||"—")+"</strong><div class='small-text'>รหัสไปรษณีย์: "+esc(address.postal_code||"—")+"</div><div class='divider'></div><div class='small-text'>วันที่เพิ่มข้อมูล</div><strong>"+fmtDate(patient.created_at)+"</strong></div></div>"+
       "<div><h4 class='section-title'>ประวัติการลงทะเบียนและผลตรวจ</h4><div class='stack'>"+regMarkup+"</div></div>"+
