@@ -360,6 +360,23 @@ function thDigits(text) {
   const map={"๐":"0","๑":"1","๒":"2","๓":"3","๔":"4","๕":"5","๖":"6","๗":"7","๘":"8","๙":"9"};
   return String(text||"").replace(/[๐-๙]/g,(d)=>map[d]||d);
 }
+function parseRegistrationBirthDate(dayValue,monthValue,yearValue) {
+  const clean=(value)=>thDigits(value).replace(/[０-９]/g,(digit)=>String.fromCharCode(digit.charCodeAt(0)-0xFEE0)).replace(/[^0-9]/g,"");
+  const dayText=clean(dayValue),monthText=clean(monthValue),yearText=clean(yearValue);
+  if(!dayText&&!monthText&&!yearText)return {value:null,error:null};
+  if(!/^\d{1,2}$/.test(dayText)||!/^\d{1,2}$/.test(monthText)||!/^\d{4}$/.test(yearText)){
+    return {value:null,error:"กรุณากรอกวัน เดือน และปีเกิดให้ครบ (วัน 2 หลัก เดือน 2 หลัก ปี 4 หลัก)"};
+  }
+  const day=Number(dayText),month=Number(monthText);
+  let year=Number(yearText);
+  if(year>=2400)year-=543;
+  if(year<1||year>9999)return {value:null,error:"ปีเกิดไม่ถูกต้อง"};
+  if(month<1||month>12)return {value:null,error:"เดือนเกิดต้องอยู่ระหว่าง 1 ถึง 12"};
+  const leap=year%4===0&&(year%100!==0||year%400===0);
+  const monthDays=[31,leap?29:28,31,30,31,30,31,31,30,31,30,31];
+  if(day<1||day>monthDays[month-1])return {value:null,error:"วันที่ไม่ถูกต้องตามเดือนและปีที่เลือก"};
+  return {value:String(year).padStart(4,"0")+"-"+String(month).padStart(2,"0")+"-"+String(day).padStart(2,"0"),error:null};
+}
 function parseThaiNameFromOcr(raw) {
   const lines=thDigits(raw).split(/[\r\n]+/).map(line=>line.trim()).filter(Boolean);
   for(const line of lines){
@@ -389,9 +406,20 @@ async function renderRegister() {
         <div class="divider"></div>
         <div class="row space-between"><h3 class="section-title" style="margin:0">ข้อมูลจากบัตรประชาชน</h3><span class="badge info">OCR เลขบัตร + ตรวจสอบเลข</span></div>
         <div class="field"><label>เลขประจำตัวประชาชน 13 หลัก *</label><div class="id-entry"><input id="reg-national-id" inputmode="numeric" maxlength="32" autocomplete="off" required placeholder="กรอกเลข 13 หลัก"><button class="btn secondary" type="button" id="scan-open">▣ สแกนบัตร</button></div><span class="hint">OCR อ่านเลขบัตรเฉพาะบริเวณเลข 13 หลักและตรวจเลขตรวจสอบก่อนกรอก ชื่อ-นามสกุลให้ตรวจจากบัตรจริง ไม่เก็บภาพบัตรโดยอัตโนมัติ</span></div>
-        <div class="form-grid"><div class="field"><label>ชื่อ *</label><input name="first_name" required maxlength="120"></div><div class="field"><label>นามสกุล *</label><input name="last_name" required maxlength="120"></div>
-        <div class="field"><label>วันเกิด</label><input name="date_of_birth" type="date"></div><div class="field"><label>เพศ</label><select name="sex"><option value="unspecified">ไม่ระบุ</option><option value="female">หญิง</option><option value="male">ชาย</option><option value="other">อื่น ๆ</option></select></div>
-        <div class="field"><label>เบอร์โทรศัพท์</label><input name="phone" inputmode="tel" maxlength="30"></div><div class="field"><label>รหัสไปรษณีย์</label><input name="postal_code" maxlength="10"></div></div>
+        <div class="form-grid">
+        <div class="field"><label>คำนำหน้า</label><select name="prefix" id="reg-prefix"><option value="">เลือกคำนำหน้า</option><option value="นาย">นาย</option><option value="นาง">นาง</option><option value="นางสาว">นางสาว</option><option value="เด็กชาย">เด็กชาย</option><option value="เด็กหญิง">เด็กหญิง</option></select></div>
+        <div class="field"><label>ชื่อ *</label><input name="first_name" required maxlength="120" placeholder="ไม่ต้องใส่คำนำหน้า"></div>
+        <div class="field"><label>นามสกุล *</label><input name="last_name" required maxlength="120"></div>
+        <div class="field"><label>วันเกิด</label><div class="dob-entry" aria-label="วัน เดือน ปีเกิด">
+          <input id="reg-dob-day" type="text" inputmode="numeric" maxlength="2" placeholder="วัน" autocomplete="off" aria-label="วันเกิด">
+          <span>/</span>
+          <input id="reg-dob-month" type="text" inputmode="numeric" maxlength="2" placeholder="เดือน" autocomplete="off" aria-label="เดือนเกิด">
+          <span>/</span>
+          <input id="reg-dob-year" type="text" inputmode="numeric" maxlength="4" placeholder="ปี" autocomplete="off" aria-label="ปีเกิด">
+        </div><input type="hidden" name="date_of_birth" id="reg-date-of-birth"><span class="hint">พิมพ์วัน → เดือน → ปี ได้ต่อเนื่อง รองรับทั้ง พ.ศ. และ ค.ศ. (เช่น 12 / 03 / 2540 หรือ 1997)</span></div>
+        <div class="field"><label>เพศ</label><select name="sex" id="reg-sex"><option value="unspecified">ไม่ระบุ</option><option value="female">หญิง</option><option value="male">ชาย</option><option value="other">อื่น ๆ</option></select></div>
+        <div class="field"><label>เบอร์โทรศัพท์</label><input name="phone" inputmode="tel" maxlength="30"></div>
+        <div class="field"><label>รหัสไปรษณีย์</label><input name="postal_code" maxlength="10"></div></div>
         <div class="field"><label>ที่อยู่</label><textarea name="address_text" placeholder="บ้านเลขที่ หมู่ ถนน ตำบล อำเภอ จังหวัด"></textarea></div>
         <label class="checkbox-row"><input type="checkbox" name="consent" required> ผู้รับบริการได้รับแจ้งวัตถุประสงค์และยินยอมให้เก็บข้อมูลเพื่อการคัดกรองสุขภาพ *</label>
         <div class="notice warn">กรุณาตรวจสอบชื่อ เลขบัตร และวันเกิดจากบัตรจริงทุกครั้งก่อนยืนยัน เลขประจำตัวประชาชนเป็นข้อมูลอ่อนไหว</div>
@@ -416,6 +444,34 @@ async function renderRegister() {
       nationalIdInput.setSelectionRange(nextCursor,nextCursor);
     }
     nationalIdInput.classList.remove("ocr-valid","ocr-review");
+  });
+  const dobInputs=[$("#reg-dob-day"),$("#reg-dob-month"),$("#reg-dob-year")];
+  const hiddenDob=$("#reg-date-of-birth");
+  const refreshDobValue=()=>{
+    const parsed=parseRegistrationBirthDate(dobInputs[0].value,dobInputs[1].value,dobInputs[2].value);
+    hiddenDob.value=parsed.value||"";
+  };
+  dobInputs.forEach((input,index)=>{
+    input.addEventListener("input",()=>{
+      const cursor=input.selectionStart??input.value.length;
+      const clean=thDigits(input.value).replace(/[０-９]/g,(digit)=>String.fromCharCode(digit.charCodeAt(0)-0xFEE0)).replace(/[^0-9]/g,"").slice(0,Number(input.maxLength));
+      if(input.value!==clean){
+        input.value=clean;
+        input.setSelectionRange(Math.min(clean.length,cursor),Math.min(clean.length,cursor));
+      }
+      refreshDobValue();
+      if(input.value.length===Number(input.maxLength)&&index<2)dobInputs[index+1].focus();
+    });
+    input.addEventListener("keydown",(event)=>{
+      if(event.key==="Backspace"&&!input.value&&index>0){
+        dobInputs[index-1].focus();
+      }
+    });
+  });
+  $("#reg-prefix").addEventListener("change",()=>{
+    const prefixSex={"นาย":"male","เด็กชาย":"male","นาง":"female","นางสาว":"female","เด็กหญิง":"female"};
+    const selectedPrefix=$("#reg-prefix").value;
+    if(prefixSex[selectedPrefix])$("#reg-sex").value=prefixSex[selectedPrefix];
   });
   $("#scan-open").onclick=openCamera;
   $("#scan-open-side").onclick=openCamera;
@@ -657,6 +713,15 @@ async function submitRegistration(event) {
   event.preventDefault();
   const form=event.currentTarget;
   const values=Object.fromEntries(new FormData(form).entries());
+  const birthDate=parseRegistrationBirthDate($("#reg-dob-day").value,$("#reg-dob-month").value,$("#reg-dob-year").value);
+  if(birthDate.error){
+    toast(birthDate.error,"error");
+    const firstIncomplete=$("#reg-dob-day").value.length!==2?$("#reg-dob-day"):$("#reg-dob-month").value.length!==2?$("#reg-dob-month"):$("#reg-dob-year");
+    firstIncomplete.focus();
+    return;
+  }
+  const dateOfBirth=birthDate.value;
+  const registeredFirstName=(values.prefix?values.prefix+" ":"")+String(values.first_name||"").trim();
   const nationalId=normalizeThaiNationalId($("#reg-national-id").value);
   $("#reg-national-id").value=nationalId;
   if(nationalId.length!==13){toast("กรุณากรอกเลขบัตรประชาชนให้ครบ 13 หลัก","error");$("#reg-national-id").focus();return;}
@@ -666,7 +731,7 @@ async function submitRegistration(event) {
   const address={raw:values.address_text||"",postal_code:values.postal_code||""};
   const payload={
     action:"register",mutationId:crypto.randomUUID(),eventId:values.event_id,nationalId,
-    firstName:values.first_name,lastName:values.last_name,dateOfBirth:values.date_of_birth||null,
+    firstName:registeredFirstName,lastName:values.last_name,dateOfBirth,
     sex:values.sex,phone:values.phone||null,address,consentAt:new Date().toISOString()
   };
   try {
@@ -682,7 +747,7 @@ async function submitRegistration(event) {
     }
     const patient={
       id:patientId, nationalId:nationalId, national_id_last4:nationalId.slice(-4),
-      first_name:values.first_name,last_name:values.last_name,date_of_birth:values.date_of_birth||null,
+      first_name:registeredFirstName,last_name:values.last_name,date_of_birth:dateOfBirth,
       sex:values.sex,phone:values.phone||null,address
     };
     state.currentPrint={patient,registration,event:state.events.find((item)=>item.id===values.event_id),queued};
