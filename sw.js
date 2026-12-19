@@ -1,13 +1,10 @@
-const CACHE_NAME = "screencare-shell-v18";
+const CACHE_NAME = "screencare-shell-v19";
 const SHELL = [
   "./",
   "./index.html",
   "./styles.css",
   "./config.js",
   "./app.js",
-  "./scan.html",
-  "./scan.js",
-  "./ocr-utils.js",
   "./manifest.webmanifest",
   "./assets/icon.svg"
 ];
