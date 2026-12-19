@@ -595,9 +595,7 @@ async function openExcelImport(){
     ["last_name","นามสกุล",false],
     ["date_of_birth","วันเกิด",false],
     ["sex","เพศ",false],
-    ["phone","เบอร์โทรศัพท์",false],
-    ["address","ที่อยู่",false],
-    ["postal_code","รหัสไปรษณีย์",false]
+    ["phone","เบอร์โทรศัพท์",false]
   ];
   const getCurrentSheet=()=>workbook?.Sheets?.[sheetSelect.value];
   const getHeader=()=>{
@@ -671,8 +669,7 @@ async function openExcelImport(){
       if(!rawFirst)errors.push("ไม่มีชื่อ");
       if(!lastName)errors.push("ไม่มีนามสกุล");
       if(date.error)errors.push(date.error);
-      const address=String(getCell(row,mapping,"address")??"").trim();
-      const postalCode=String(getCell(row,mapping,"postal_code")??"").trim();
+      const address={raw:"",postal_code:""};
       results.push({
         rowNumber:(Number(headerSelect.value)||0)+index+2,
         nationalId,firstName,lastName,dateOfBirth:date.value,sex,
