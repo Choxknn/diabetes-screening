@@ -748,31 +748,35 @@ function buildTemplatePaper(template,p,latest,age,background,record) {
     ? "<img alt='' src='" + esc(background) + "' style='position:absolute;inset:0;width:100%;height:100%;object-fit:fill;pointer-events:none'>"
     : "";
   const elements = (template.elements || []).map((element) => {
+    const textAlign=["left","center","right"].includes(element.text_align||element.align)?(element.text_align||element.align):"left";
+    const fontSize=Number(element.fontSize)|| (element.key==="screening_table"?8:11);
+    const fontWeight=element.bold?"700":"400";
     if(element.key==="screening_table") {
       const table=buildScreeningTableMarkup(latest,state.printPrefs.include_latest_screening,state.printPrefs.leave_current_values_blank,"template-screening-table");
       if(!table)return "";
-      const tableStyle="position:absolute;left:"+Number(element.x||0)+"mm;top:"+Number(element.y||0)+"mm;width:"+Number(element.w||dimensions.width-20)+"mm;font-size:"+Number(element.fontSize||8)+"pt;line-height:1.2";
+      const tableStyle=[
+        "position:absolute","left:"+Number(element.x||0)+"mm","top:"+Number(element.y||0)+"mm",
+        "width:"+Number(element.w||dimensions.width-20)+"mm","height:"+Number(element.h||90)+"mm",
+        "box-sizing:border-box","overflow:hidden","font-size:"+fontSize+"pt","line-height:1.2",
+        "text-align:"+textAlign,"font-weight:"+fontWeight
+      ].join(";");
       const tableHeading=element.show_label?"<div style='font-weight:700;margin-bottom:1.5mm'>"+esc(element.label)+"</div>":"";
       return "<div style=\""+tableStyle+"\">"+tableHeading+table+"</div>";
     }
     const style = [
-      "position:absolute",
-      "left:" + Number(element.x || 0) + "mm",
-      "top:" + Number(element.y || 0) + "mm",
-      "width:" + Number(element.w || 45) + "mm",
-      "min-height:" + Number(element.h || 8) + "mm",
-      "font-size:" + Number(element.fontSize || 11) + "pt",
-      "line-height:1.25",
-      "white-space:pre-wrap",
-      "overflow:hidden",
-      "padding:0.5mm"
+      "position:absolute","display:block",
+      "left:"+Number(element.x||0)+"mm","top:"+Number(element.y||0)+"mm",
+      "width:"+Number(element.w||45)+"mm","height:"+Number(element.h||8)+"mm",
+      "box-sizing:border-box","font-size:"+fontSize+"pt","font-weight:"+fontWeight,
+      "text-align:"+textAlign,"line-height:1.25","white-space:pre-wrap",
+      "overflow:hidden","overflow-wrap:anywhere","padding:0.5mm","margin:0"
     ].join(";");
     const value=templateValue(element.key,p,latest,age,record,element);
     const label=element.show_label && element.key!=="custom_text" ? "<strong>"+esc(element.label)+": </strong>" : "";
     return "<div style='" + style + "'>" + label + esc(value) + "</div>";
   }).join("");
-  return "<article class='print-paper' id='print-paper' data-paper-size='"+esc(template.paper_size||"A4")+"' style='position:relative;padding:0;overflow:hidden;width:"+dimensions.width+"mm;min-height:"+dimensions.height+"mm'>" +
-    backgroundMarkup + elements + "</article>";
+  return "<article class='print-paper template-print-paper' id='print-paper' data-paper-size='"+esc(template.paper_size||"A4")+"' style='position:relative;box-sizing:border-box;padding:0;overflow:hidden;width:"+dimensions.width+"mm;height:"+dimensions.height+"mm;min-height:"+dimensions.height+"mm'>"+
+    backgroundMarkup+elements+"</article>";
 }
 async function renderPrintPage() {
   if(!state.currentPrint)return;
@@ -834,7 +838,7 @@ async function renderPrintPage() {
   const activePaperDimensions=chosenTemplate?templateDimensions(chosenTemplate):getPaperDimensions(paperSize);
   let dynamicPageStyle=$("#dynamic-print-page-size");
   if(!dynamicPageStyle){dynamicPageStyle=document.createElement("style");dynamicPageStyle.id="dynamic-print-page-size";document.head.appendChild(dynamicPageStyle);}
-  dynamicPageStyle.textContent="@media print{@page{size:"+activePaperDimensions.width+"mm "+activePaperDimensions.height+"mm;margin:0}.print-paper{width:"+activePaperDimensions.width+"mm!important;min-height:"+activePaperDimensions.height+"mm!important}}";
+  dynamicPageStyle.textContent="@media print{@page{size:"+activePaperDimensions.width+"mm "+activePaperDimensions.height+"mm;margin:0}.print-paper{width:"+activePaperDimensions.width+"mm!important;min-height:"+activePaperDimensions.height+"mm!important}.template-print-paper{height:"+activePaperDimensions.height+"mm!important;min-height:"+activePaperDimensions.height+"mm!important;max-height:"+activePaperDimensions.height+"mm!important;box-sizing:border-box!important}}";
   const queuedNotice=record.queued?"<div class='notice warn no-print' style='margin-bottom:15px'>ข้อมูลนี้บันทึกไว้ในอุปกรณ์และยังไม่ถูกส่งเข้าฐานข้อมูลส่วนกลาง จะแสดงสถานะรอซิงก์จนกว่าจะออนไลน์</div>":"";
   const fieldChecks=personalFields.map(([key,label])=>"<label class='checkbox-row'><input type='checkbox' data-print-field='"+key+"' "+(state.printPrefs.personal_fields.includes(key)?"checked":"")+"> "+label+"</label>").join("");
   container.innerHTML=
@@ -1405,7 +1409,7 @@ function selectTemplate(template) {
 function addTemplateField(key) {
   const option=fieldOptions.find((item)=>item[0]===key);
   const dimensions=templateDimensions();
-  const element={id:crypto.randomUUID(),key,label:option?.[1]||key,x:10,y:10+state.templateElements.length*9,w:key==="screening_table"?Math.max(40,dimensions.width-20):key==="full_name"?70:48,h:key==="screening_table"?90:8,fontSize:key==="screening_table"?8:11,show_label:false};
+  const element={id:crypto.randomUUID(),key,label:option?.[1]||key,x:10,y:10+state.templateElements.length*9,w:key==="screening_table"?Math.max(40,dimensions.width-20):key==="full_name"?70:48,h:key==="screening_table"?90:8,fontSize:key==="screening_table"?8:11,show_label:false,text_align:"left",bold:false};
   state.templateElements.push(element);state.selectedElementId=element.id;state.templateSelectedIds=[element.id];state.templatePreviewMode=false;drawTemplate();renderElementProperties();
 }
 function templatePreviewValue(element) {
@@ -1450,9 +1454,12 @@ function drawTemplate() {
     : "";
   const elements=state.templateElements.map((el)=>{
     const selected=selectedIds.includes(el.id);
-    const style="left:"+(el.x/dimensions.width*100)+"%;top:"+(el.y/dimensions.height*100)+"%;width:"+(el.w/dimensions.width*100)+"%;height:"+(el.h/dimensions.height*100)+"%;font-size:"+Math.max(8,(el.fontSize||11)*1.25)+"px";
+    const pageWidthPx=paper.clientWidth||paper.getBoundingClientRect().width||620;
+    const previewFontSize=(Number(el.fontSize)||11)*(pageWidthPx/dimensions.width)*25.4/72;
+    const textAlign=["left","center","right"].includes(el.text_align||el.align)?(el.text_align||el.align):"left";
+    const style="left:"+(el.x/dimensions.width*100)+"%;top:"+(el.y/dimensions.height*100)+"%;width:"+(el.w/dimensions.width*100)+"%;height:"+(el.h/dimensions.height*100)+"%;box-sizing:border-box;padding:"+(el.key==="screening_table"?"0":".24%")+";font-size:"+previewFontSize.toFixed(2)+"px;line-height:1.25;text-align:"+textAlign+";font-weight:"+(el.bold?"700":"400")+";white-space:pre-wrap;overflow:hidden;overflow-wrap:anywhere";
     const label=el.show_label&&el.key!=="custom_text"&&el.key!=="screening_table"
-      ? "<span class='template-preview-label'>"+esc(el.label)+": </span>" : "";
+      ? "<strong class='template-preview-label'>"+esc(el.label)+": </strong>" : "";
     const content=el.key==="screening_table"
       ? (el.show_label?"<div class='template-preview-label'>"+esc(el.label)+"</div>":"")+templateScreeningPreviewTable()
       : label+templatePreviewValue(el);
@@ -1618,10 +1625,13 @@ function renderElementProperties() {
   const el=state.templateElements.find((item)=>item.id===state.selectedElementId);
   if(!el){box.innerHTML="<div class='small-text'>เลือกกรอบบนกระดาษเพื่อแก้ไขตำแหน่งและขนาด</div>";return;}
   const dimensions=templateDimensions();
+  const textAlign=["left","center","right"].includes(el.text_align||el.align)?(el.text_align||el.align):"left";
   box.innerHTML=`
     <div class="field"><label>ชื่อกรอบ / ข้อความอิสระ</label><input id="prop-label" value="${esc(el.label)}"></div>
     <div class="field"><label>เชื่อมกับข้อมูล</label><select id="prop-key">${fieldOptions.map(([key,label])=>"<option value='"+key+"' "+(el.key===key?"selected":"")+">"+label+"</option>").join("")}</select></div>
     ${el.key!=="custom_text"?"<label class='checkbox-row'><input id='prop-show-label' type='checkbox' "+(el.show_label?"checked":"")+"> แสดง/ซ่อนชื่อกรอบบนเอกสาร</label>":""}
+    <div class="field"><label>จัดแนวข้อความในกรอบ</label><select id="prop-text-align"><option value="left" ${textAlign==="left"?"selected":""}>ชิดซ้าย</option><option value="center" ${textAlign==="center"?"selected":""}>กึ่งกลาง</option><option value="right" ${textAlign==="right"?"selected":""}>ชิดขวา</option></select></div>
+    <label class="checkbox-row"><input id="prop-bold" type="checkbox" ${el.bold?"checked":""}> ตัวหนา</label>
     <label class="checkbox-row"><input id="prop-locked-size" type="checkbox" ${el.locked_size?"checked":""}> ล็อกขนาดกรอบ ไม่ให้ยืด/หด</label>
     <div class="form-grid"><div class="field"><label>X (mm)</label><input id="prop-x" type="number" min="0" max="${dimensions.width}" step=".5" value="${el.x.toFixed(1)}"></div><div class="field"><label>Y (mm)</label><input id="prop-y" type="number" min="0" max="${dimensions.height}" step=".5" value="${el.y.toFixed(1)}"></div>
     <div class="field"><label>กว้าง (mm)</label><input id="prop-w" type="number" min="5" max="${dimensions.width}" step=".5" value="${el.w}"></div><div class="field"><label>สูง (mm)</label><input id="prop-h" type="number" min="4" max="${dimensions.height}" step=".5" value="${el.h}"></div></div>
@@ -1629,6 +1639,8 @@ function renderElementProperties() {
     <button class="btn danger small" id="delete-element">ลบกรอบนี้</button>`;
   const bind=(id,key,convert=(value)=>value)=>$("#"+id).addEventListener("change",(event)=>{el[key]=convert(event.target.value);drawTemplate();});
   bind("prop-label","label");bind("prop-key","key");bind("prop-x","x",Number);bind("prop-y","y",Number);bind("prop-w","w",Number);bind("prop-h","h",Number);bind("prop-font","fontSize",Number);
+  $("#prop-text-align").onchange=()=>{el.text_align=$("#prop-text-align").value;drawTemplate();};
+  $("#prop-bold").onchange=()=>{el.bold=$("#prop-bold").checked;drawTemplate();};
   const showLabel=$("#prop-show-label");
   if(showLabel)showLabel.onchange=()=>{el.show_label=showLabel.checked;drawTemplate();renderElementProperties();};
   $("#prop-locked-size").onchange=()=>{el.locked_size=$("#prop-locked-size").checked;drawTemplate();renderElementProperties();};
