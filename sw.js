@@ -1,4 +1,4 @@
-const CACHE_NAME = "screencare-shell-v17";
+const CACHE_NAME = "screencare-shell-v18";
 const SHELL = [
   "./",
   "./index.html",
