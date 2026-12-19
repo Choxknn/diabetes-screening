@@ -16,7 +16,7 @@ const state = {
   user: null, profile: null, view: "dashboard", events: [], patients: [],
   printPrefs: {
     personal_fields: ["first_name","last_name","national_id","date_of_birth","age","sex","phone","address"],
-    include_latest_screening: false, leave_current_values_blank: true, auto_print_after_registration: true, copies: 1, paper_size: "A4"
+    include_latest_screening: false, leave_current_values_blank: true, auto_print_after_registration: true, copies: 1, paper_size: "A4", include_background: true
   },
   currentPrint: null, currentTemplate: null, selectedPrintTemplate: "", selectedElementId: null, patientSearchQuery: "",
   templateElements: [], templateBackgroundUrl: null, templateBackgroundType: null,
@@ -717,6 +717,12 @@ async function getLatestScreening(patientId) {
   const {data}=await db.from("screenings").select("*").in("registration_id",registrations.map((row)=>row.id)).order("checked_at",{ascending:false}).limit(30);
   return data?.find(hasScreeningResults)||null;
 }
+function formatThaiNationalId(value) {
+  const raw=String(value??"");
+  const digits=raw.replace(/\D/g,"");
+  if(digits.length!==13)return raw;
+  return digits.replace(/^(\d)(\d{4})(\d{5})(\d{2})(\d)$/,"$1-$2-$3-$4-$5");
+}
 function templateValue(key,p,latest,age,record,element) {
   const bp = latest && (latest.systolic_mmhg || latest.diastolic_mmhg)
     ? String(latest.systolic_mmhg || "—") + "/" + String(latest.diastolic_mmhg || "—") : "—";
@@ -724,10 +730,10 @@ function templateValue(key,p,latest,age,record,element) {
     full_name: (p.first_name || "") + " " + (p.last_name || ""),
     first_name: p.first_name || "",
     last_name: p.last_name || "",
-    national_id: p.nationalId || ("•••••••••" + (p.national_id_last4 || "")),
+    national_id: formatThaiNationalId(p.nationalId || ("•••••••••" + (p.national_id_last4 || ""))),
     national_id_last4: p.national_id_last4 || (p.nationalId ? p.nationalId.slice(-4) : "—"),
     date_of_birth: fmtDate(p.date_of_birth),
-    age: age === null ? "—" : age + " ปี",
+    age: age === null ? "—" : String(age),
     phone: p.phone || "—",
     address: p.address?.raw || "",
     last_weight: latest?.weight_kg ?? "—",
@@ -788,8 +794,8 @@ async function renderPrintPage() {
   const age=p.date_of_birth?Math.floor((Date.now()-new Date(p.date_of_birth).getTime())/31557600000):null;
   const valueMap={
     first_name:p.first_name,last_name:p.last_name,
-    national_id:p.nationalId||("•••••••••"+(p.national_id_last4||"")),
-    date_of_birth:fmtDate(p.date_of_birth),age:age===null?"—":age+" ปี",
+    national_id:formatThaiNationalId(p.nationalId||("•••••••••"+(p.national_id_last4||""))),
+    date_of_birth:fmtDate(p.date_of_birth),age:age===null?"—":String(age),
     sex:({female:"หญิง",male:"ชาย",other:"อื่น ๆ",unspecified:"ไม่ระบุ"})[p.sex]||"—",
     phone:p.phone,address:p.address?.raw||""
   };
@@ -801,8 +807,9 @@ async function renderPrintPage() {
   const chosenTemplate=templates.find((item)=>item.id===state.selectedPrintTemplate) ||
     templates.find((item)=>item.is_default) || null;
   state.selectedPrintTemplate=chosenTemplate?.id || "";
+  const includeBackground=state.printPrefs.include_background!==false;
   let backgroundUrl=null;
-  if(chosenTemplate?.background_storage_path && navigator.onLine){
+  if(includeBackground && chosenTemplate?.background_storage_path && navigator.onLine){
     const signed=await db.storage.from("clinical-documents").createSignedUrl(chosenTemplate.background_storage_path,900);
     backgroundUrl=signed.data?.signedUrl || null;
     if(backgroundUrl && chosenTemplate.background_storage_path.toLowerCase().endsWith(".pdf")){
@@ -848,7 +855,7 @@ async function renderPrintPage() {
       "<div class='card'><h3 class='section-title'>ตั้งค่าข้อมูลที่จะพิมพ์</h3><div class='stack'>"+
         "<div class='field'><label>เลือกแบบฟอร์ม</label><select id='print-template'>"+templateOptions+"</select></div>"+
         "<div class='field'><label>ขนาดกระดาษ</label><select id='print-paper-size' "+(chosenTemplate?"disabled":"")+"><option value='A4' "+(paperSize==="A4"?"selected":"")+">A4</option><option value='A5' "+(paperSize==="A5"?"selected":"")+">A5</option><option value='A6' "+(paperSize==="A6"?"selected":"")+">A6</option></select>"+(chosenTemplate?"<div class='hint'>ขนาดกระดาษของแบบฟอร์มนี้แก้ได้ในเมนูออกแบบเอกสาร</div>":"")+"</div>"+
-        (chosenTemplate?"<div class='notice'>กำลังใช้แบบฟอร์ม: "+esc(chosenTemplate.name)+" · จัดตำแหน่งตามแม่แบบที่บันทึกไว้</div>":"")+
+        (chosenTemplate?"<div class='notice'>กำลังใช้แบบฟอร์ม: "+esc(chosenTemplate.name)+" · จัดตำแหน่งตามแม่แบบที่บันทึกไว้</div><label class='checkbox-row'><input id='include-background' type='checkbox' "+(includeBackground?"checked":"")+"> พิมพ์พื้นหลังแบบฟอร์ม</label>":"")+
         fieldChecks+
         "<div class='divider'></div>"+
         "<label class='checkbox-row'><input id='auto-print' type='checkbox' "+(state.printPrefs.auto_print_after_registration?"checked":"")+"> เปิดหน้าต่างพิมพ์อัตโนมัติหลังลงทะเบียน</label>"+
@@ -859,7 +866,7 @@ async function renderPrintPage() {
       "<div class='card'><h3 class='section-title'>ข้อมูลการลงทะเบียน</h3><div class='stack'>"+
         "<div><div class='small-text'>ผู้รับบริการ</div><strong>"+esc(p.first_name)+" "+esc(p.last_name)+"</strong></div>"+
         "<div><div class='small-text'>รอบออกหน่วย</div><strong>"+esc(record.event?.title||"—")+"</strong><div class='small-text'>"+fmtDate(record.event?.event_date)+"</div></div>"+
-        "<div><div class='small-text'>อายุโดยประมาณ</div><strong>"+(age===null?"—":age+" ปี")+"</strong></div>"+
+        "<div><div class='small-text'>อายุโดยประมาณ</div><strong>"+(age===null?"—":String(age))+"</strong></div>"+
         "<span class='badge success'>เตรียมเอกสารแล้ว</span></div></div></div>"+
     "<div class='print-preview'>"+paperMarkup+"</div>";
   $$("[data-print-field]").forEach((input)=>input.onchange=()=>{
@@ -871,6 +878,8 @@ async function renderPrintPage() {
   $("#include-history").onchange=()=>{state.printPrefs.include_latest_screening=$("#include-history").checked;renderPrintPage();};
   $("#blank-current").onchange=()=>{state.printPrefs.leave_current_values_blank=$("#blank-current").checked;renderPrintPage();};
   $("#print-template").onchange=()=>{state.selectedPrintTemplate=$("#print-template").value;renderPrintPage();};
+  const includeBackgroundInput=$("#include-background");
+  if(includeBackgroundInput)includeBackgroundInput.onchange=()=>{state.printPrefs.include_background=includeBackgroundInput.checked;renderPrintPage();};
   $("#print-paper-size").onchange=()=>{state.printPrefs.paper_size=$("#print-paper-size").value;renderPrintPage();};
   $("#save-print-prefs").onclick=async()=>{
     state.printPrefs.copies=Math.min(5,Math.max(1,Number($("#print-copies").value)||1));
@@ -882,7 +891,7 @@ async function renderPrintPage() {
     const dims=chosenTemplate?templateDimensions(chosenTemplate):getPaperDimensions(printSize);
     let printStyle=$("#dynamic-print-page-size");
     if(!printStyle){printStyle=document.createElement("style");printStyle.id="dynamic-print-page-size";document.head.appendChild(printStyle);}
-    printStyle.textContent="@media print{@page{size:"+dims.width+"mm "+dims.height+"mm;margin:0}.print-paper{width:"+dims.width+"mm!important;min-height:"+dims.height+"mm!important}}";
+    printStyle.textContent="@media print{@page{size:"+dims.width+"mm "+dims.height+"mm;margin:0}.print-paper{width:"+dims.width+"mm!important;min-height:"+dims.height+"mm!important}.template-print-paper{height:"+dims.height+"mm!important;min-height:"+dims.height+"mm!important;max-height:"+dims.height+"mm!important;box-sizing:border-box!important}}";
     const copies=Math.min(5,Math.max(1,Number($("#print-copies")?.value)||state.printPrefs.copies||1));
     const current=$("#print-paper");
     const extraPages=[];
@@ -1416,7 +1425,7 @@ function templatePreviewValue(element) {
   const sample = {
     full_name:"นาย ตัวอย่าง ทดสอบ",first_name:"ตัวอย่าง",last_name:"ทดสอบ",
     national_id:"1-2345-67890-12-3",national_id_last4:"12-3",
-    date_of_birth:"01 ม.ค. 2535",age:"34 ปี",phone:"08X-XXX-XXXX",
+    date_of_birth:"01 ม.ค. 2535",age:"34",phone:"08X-XXX-XXXX",
     address:"99/9 ตำบลตัวอย่าง อำเภอตัวอย่าง จังหวัดตัวอย่าง",
     last_weight:"60.0 kg",last_glucose:"98 mg/dL",last_bp:"120/80",
     current_blank:"________________",event_title:"กิจกรรมตรวจคัดกรองเบาหวาน",
