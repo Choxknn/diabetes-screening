@@ -405,6 +405,11 @@ function normalizeImportedBirthDate(value,XLSX){
     return parseRegistrationBirthDate(value.getDate(),value.getMonth()+1,value.getFullYear());
   }
   if(typeof value==="number"&&Number.isFinite(value)){
+    if(Number.isInteger(value)&&/^\d{8}$/.test(String(value))){
+      const digits=String(value);
+      if(Number(digits.slice(0,4))>=1000)return parseRegistrationBirthDate(digits.slice(6,8),digits.slice(4,6),digits.slice(0,4));
+      return parseRegistrationBirthDate(digits.slice(0,2),digits.slice(2,4),digits.slice(4,8));
+    }
     const dateParts=XLSX.SSF.parse_date_code(value);
     if(!dateParts)return {value:null,error:"รูปแบบวันที่ใน Excel ไม่ถูกต้อง"};
     return parseRegistrationBirthDate(dateParts.d,dateParts.m,dateParts.y);
@@ -434,7 +439,8 @@ function guessImportColumn(headers,field){
   const patterns={
     national_id:["เลขประจำตัวประชาชน","เลขบัตรประชาชน","เลขบัตร","national id","citizen id","id card"],
     prefix:["คำนำหน้า","คำนำ","prefix","title"],
-    first_name:["ชื่อจริง","ชื่อ","first name","firstname"],
+    full_name:["ชื่อ-นามสกุล","ชื่อสกุล","full name","fullname"],
+    first_name:["ชื่อจริง","first name","firstname","ชื่อ"],
     last_name:["นามสกุล","สกุล","last name","lastname","surname"],
     date_of_birth:["วันเดือนปีเกิด","วันเกิด","วันที่เกิด","date of birth","birthdate","dob"],
     sex:["เพศ","gender","sex"],
@@ -443,8 +449,13 @@ function guessImportColumn(headers,field){
     postal_code:["รหัสไปรษณีย์","ไปรษณีย์","postal code","postcode","zip"]
   };
   const normalized=(value)=>String(value??"").toLowerCase().replace(/[\s_-]/g,"");
+  const fullNameHeaders=["ชื่อ-นามสกุล","ชื่อสกุล","full name","fullname"].map(normalized);
   const needles=(patterns[field]||[]).map(normalized);
-  const index=headers.findIndex((header)=>needles.some((needle)=>normalized(header).includes(needle)));
+  const index=headers.findIndex((header)=>{
+    const value=normalized(header);
+    if(field==="first_name"&&fullNameHeaders.includes(value))return false;
+    return needles.some((needle)=>value.includes(needle));
+  });
   return index<0?"":String(index);
 }
 function excelColumnLetter(index){
@@ -457,11 +468,11 @@ async function renderRegister() {
   const openEvents=state.events.filter((event)=>event.status==="open" || event.status==="planned");
   const chosen=state.preselectedEvent || openEvents.find((event)=>event.status==="open")?.id || "";
   state.preselectedEvent=null;
-  $("#view-container").innerHTML = \`
+  $("#view-container").innerHTML = `
     <div class="page-head"><div><h1>ลงทะเบียนผู้รับบริการ</h1><p>กรอกข้อมูลรายบุคคล หรือนำเข้ารายชื่อจากไฟล์ Excel โดยเลือกคอลัมน์และตรวจสอบก่อนยืนยัน</p></div><button class="btn primary" type="button" id="import-excel-open">⇧ นำเข้าจาก Excel</button></div>
     <div class="grid two-col">
       <div class="card"><form id="registration-form" class="stack">
-        <div class="field"><label>เลือกรอบออกหน่วย *</label><select name="event_id" id="reg-event" required>\${openEvents.map((event)=>"<option value='"+event.id+"' "+(chosen===event.id?"selected":"")+">"+esc(event.title)+" · "+fmtDate(event.event_date)+"</option>").join("")}</select></div>
+        <div class="field"><label>เลือกรอบออกหน่วย *</label><select name="event_id" id="reg-event" required>${openEvents.map((event)=>"<option value='"+event.id+"' "+(chosen===event.id?"selected":"")+">"+esc(event.title)+" · "+fmtDate(event.event_date)+"</option>").join("")}</select></div>
         <div class="divider"></div>
         <div class="row space-between"><h3 class="section-title" style="margin:0">ข้อมูลผู้รับบริการ</h3><span class="badge info">กรอกข้อมูลด้วยตนเอง</span></div>
         <div class="field"><label>เลขประจำตัวประชาชน 13 หลัก *</label><input id="reg-national-id" inputmode="numeric" maxlength="32" autocomplete="off" required placeholder="กรอกเลข 13 หลัก"><span class="hint">ระบบตรวจสอบเลขบัตร 13 หลักก่อนบันทึก</span></div>
@@ -489,9 +500,9 @@ async function renderRegister() {
           <div class="scan-box"><div class="scan-icon">▤</div><strong>บันทึกแล้วไปหน้าพิมพ์</strong><p class="small-text">เมื่อลงทะเบียนรายบุคคล ระบบจะเปิดหน้าเลือกแบบฟอร์มเพื่อพิมพ์ทันที ส่วนรายชื่อที่นำเข้าจาก Excel สามารถเปิดพิมพ์แยกรายคนได้จากหน้าผู้รับบริการ</p><button class="btn secondary full" type="button" id="go-patients-print">เปิดรายการผู้รับบริการ</button></div>
         </div>
         <div class="card"><h3 class="section-title">นำเข้ารายชื่อหลายคน</h3><p class="small-text">รองรับไฟล์ .xlsx, .xls และ .csv อ่านไฟล์ในอุปกรณ์นี้ ไม่ส่งไฟล์ Excel ขึ้นเซิร์ฟเวอร์ สามารถเลือกคอลัมน์ ตรวจข้อมูล และยืนยันก่อนนำเข้า</p><button class="btn primary full" type="button" id="import-excel-side">เลือกไฟล์ Excel</button></div>
-        <div class="card"><h3 class="section-title">การทำงานออฟไลน์</h3><p class="small-text">ข้อมูลที่นำเข้าในช่วงออฟไลน์จะถูกเข้ารหัสเก็บไว้ในอุปกรณ์ และรอส่งเมื่อกลับมาออนไลน์</p><span class="badge \${navigator.onLine?"success":"warning"}">\${navigator.onLine?"เชื่อมต่อฐานข้อมูลได้":"กำลังทำงานออฟไลน์"}</span></div>
+        <div class="card"><h3 class="section-title">การทำงานออฟไลน์</h3><p class="small-text">ข้อมูลที่นำเข้าในช่วงออฟไลน์จะถูกเข้ารหัสเก็บไว้ในอุปกรณ์ และรอส่งเมื่อกลับมาออนไลน์</p><span class="badge ${navigator.onLine?"success":"warning"}">${navigator.onLine?"เชื่อมต่อฐานข้อมูลได้":"กำลังทำงานออฟไลน์"}</span></div>
       </div>
-    </div>\`;
+    </div>`;
   const nationalIdInput=$("#reg-national-id");
   nationalIdInput.addEventListener("input",()=>{
     const cursor=nationalIdInput.selectionStart??nationalIdInput.value.length;
@@ -540,16 +551,16 @@ async function openExcelImport(){
   const selectedEvent=$("#reg-event")?.value||openEvents.find((event)=>event.status==="open")?.id||"";
   const backdrop=document.createElement("div");
   backdrop.className="modal-backdrop";
-  backdrop.innerHTML=\`<div class="modal excel-import-modal">
+  backdrop.innerHTML=`<div class="modal excel-import-modal">
     <div class="modal-head"><div><h3>นำเข้ารายชื่อจาก Excel</h3><p class="small-text">เลือกไฟล์ → จับคู่คอลัมน์ → ตรวจสอบ → ยืนยันนำเข้า</p></div><button class="icon-btn" id="excel-import-close" type="button">✕</button></div>
     <div class="stack">
-      <div class="field"><label>รอบออกหน่วยที่จะนำเข้า *</label><select id="excel-import-event">\${openEvents.map((event)=>"<option value='"+event.id+"' "+(selectedEvent===event.id?"selected":"")+">"+esc(event.title)+" · "+fmtDate(event.event_date)+"</option>").join("")}</select></div>
+      <div class="field"><label>รอบออกหน่วยที่จะนำเข้า *</label><select id="excel-import-event">${openEvents.map((event)=>"<option value='"+event.id+"' "+(selectedEvent===event.id?"selected":"")+">"+esc(event.title)+" · "+fmtDate(event.event_date)+"</option>").join("")}</select></div>
       <div class="notice info">ไฟล์จะถูกอ่านภายในเบราว์เซอร์เท่านั้น ไม่ได้อัปโหลดไฟล์ต้นฉบับขึ้นเซิร์ฟเวอร์ ระบบจะส่งเฉพาะข้อมูลแต่ละแถวที่ตรวจสอบแล้วเข้าสู่ฐานข้อมูล</div>
       <div class="field"><label>เลือกไฟล์ Excel (.xlsx, .xls) หรือ CSV</label><input id="excel-import-file" type="file" accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv"><span class="hint">แนะนำให้แถวแรกเป็นชื่อคอลัมน์ เช่น เลขบัตร, ชื่อ, นามสกุล, วันเกิด, เพศ</span></div>
       <div id="excel-import-config" class="stack hide">
         <div class="form-grid">
           <div class="field"><label>แผ่นงาน (Sheet)</label><select id="excel-import-sheet"></select></div>
-          <div class="field"><label>แถวหัวตาราง</label><select id="excel-import-header-row">\${Array.from({length:10},(_,i)=>"<option value='"+i+"'>แถวที่ "+(i+1)+"</option>").join("")}</select></div>
+          <div class="field"><label>แถวหัวตาราง</label><select id="excel-import-header-row">${Array.from({length:10},(_,i)=>"<option value='"+i+"'>แถวที่ "+(i+1)+"</option>").join("")}</select></div>
         </div>
         <div class="row space-between"><h4 class="section-title" style="margin:0">จับคู่คอลัมน์</h4><button class="btn secondary small" type="button" id="excel-import-map">อ่านหัวตารางใหม่</button></div>
         <p class="small-text">เลือกว่าคอลัมน์ใดใน Excel คือข้อมูลอะไร โดยเลขบัตร, ชื่อ และนามสกุลเป็นข้อมูลจำเป็น</p>
@@ -560,7 +571,7 @@ async function openExcelImport(){
       <div id="excel-import-status" class="small-text" aria-live="polite"></div>
       <div class="form-actions"><button class="btn secondary" type="button" id="excel-import-cancel">ปิด</button><button class="btn primary" type="button" id="excel-import-confirm" disabled>ยืนยันนำเข้าข้อมูล</button></div>
     </div>
-  </div>\`;
+  </div>`;
   document.body.appendChild(backdrop);
   const close=()=>backdrop.remove();
   $("#excel-import-close",backdrop).onclick=close;
@@ -579,8 +590,9 @@ async function openExcelImport(){
   const fields=[
     ["national_id","เลขประจำตัวประชาชน *",true],
     ["prefix","คำนำหน้า",false],
-    ["first_name","ชื่อ *",true],
-    ["last_name","นามสกุล *",true],
+    ["full_name","ชื่อ-นามสกุลรวม",false],
+    ["first_name","ชื่อ",false],
+    ["last_name","นามสกุล",false],
     ["date_of_birth","วันเกิด",false],
     ["sex","เพศ",false],
     ["phone","เบอร์โทรศัพท์",false],
@@ -620,11 +632,15 @@ async function openExcelImport(){
   };
   const makePreview=()=>{
     const mapping=readMapping();
-    for(const required of ["national_id","first_name","last_name"]){
-      if(mapping[required]===""){
-        toast("กรุณาเลือกคอลัมน์ "+fields.find((field)=>field[0]===required)[1].replace(" *",""),"error");
-        return;
-      }
+    if(mapping.national_id===""){
+      toast("กรุณาเลือกคอลัมน์เลขประจำตัวประชาชน","error");
+      return;
+    }
+    const hasSeparateName=mapping.first_name!==""&&mapping.last_name!=="";
+    const hasFullName=mapping.full_name!=="";
+    if(!hasSeparateName&&!hasFullName){
+      toast("กรุณาเลือกคอลัมน์ชื่อ-นามสกุลรวม หรือเลือกชื่อและนามสกุลแยกกัน","error");
+      return;
     }
     const sourceRows=grid.slice((Number(headerSelect.value)||0)+1);
     const seenIds=new Set();
@@ -633,8 +649,15 @@ async function openExcelImport(){
       if(!row||row.every((cell)=>String(cell??"").trim()===""))return;
       const nationalId=normalizeThaiNationalId(getCell(row,mapping,"national_id"));
       const prefix=String(getCell(row,mapping,"prefix")??"").trim();
-      const rawFirst=String(getCell(row,mapping,"first_name")??"").trim();
-      const rawLast=String(getCell(row,mapping,"last_name")??"").trim();
+      let rawFirst=String(getCell(row,mapping,"first_name")??"").trim();
+      let rawLast=String(getCell(row,mapping,"last_name")??"").trim();
+      if(mapping.full_name!==""&&(!rawFirst||!rawLast)){
+        const parts=String(getCell(row,mapping,"full_name")??"").trim().split(/\s+/).filter(Boolean);
+        if(parts.length>=2){
+          rawLast=parts.pop()||"";
+          rawFirst=parts.join(" ");
+        }
+      }
       const firstName=(prefix&&!rawFirst.startsWith(prefix)?prefix+" ":"")+rawFirst;
       const lastName=rawLast;
       const rawDate=getCell(row,mapping,"date_of_birth");
@@ -672,7 +695,7 @@ async function openExcelImport(){
       results.slice(0,30).map((item)=>"<tr><td>"+item.rowNumber+"</td><td>"+maskId(item.nationalId)+"</td><td>"+esc(item.firstName+" "+item.lastName)+"</td><td>"+esc(item.dateOfBirth||"—")+"</td><td>"+(item.errors.length?"<span class='badge danger'>"+esc(item.errors.join(", "))+"</span>":"<span class='badge success'>พร้อมนำเข้า</span>")+"</td></tr>").join("")+
       "</tbody></table></div>"+(results.length>30?"<div class='small-text'>แสดงตัวอย่าง 30 แถวแรก จากทั้งหมด "+results.length+" แถว</div>":"")+
       "<label class='checkbox-row excel-consent'><input type='checkbox' id='excel-import-consent'> ยืนยันว่าผู้รับบริการในไฟล์ได้รับแจ้งและยินยอมให้เก็บข้อมูล หรือมีอำนาจ/ฐานทางกฎหมายในการนำเข้าข้อมูลเพื่อการคัดกรองสุขภาพ</label>";
-    confirmButton.disabled=validRows.length===0;
+    confirmButton.disabled=true;
     $("#excel-import-consent",previewArea).addEventListener("change",(event)=>{
       confirmButton.disabled=!event.target.checked||validRows.length===0;
     });
