@@ -488,9 +488,7 @@ async function renderRegister() {
           <input id="reg-dob-year" type="text" inputmode="numeric" maxlength="4" placeholder="ปี" autocomplete="off" aria-label="ปีเกิด">
         </div><input type="hidden" name="date_of_birth" id="reg-date-of-birth"><span class="hint">พิมพ์วัน → เดือน → ปี ได้ต่อเนื่อง รองรับทั้ง พ.ศ. และ ค.ศ.</span></div>
         <div class="field"><label>เพศ</label><select name="sex" id="reg-sex"><option value="unspecified">ไม่ระบุ</option><option value="female">หญิง</option><option value="male">ชาย</option><option value="other">อื่น ๆ</option></select></div>
-        <div class="field"><label>เบอร์โทรศัพท์</label><input name="phone" inputmode="tel" maxlength="30"></div>
-        <div class="field"><label>รหัสไปรษณีย์</label><input name="postal_code" maxlength="10"></div></div>
-        <div class="field"><label>ที่อยู่</label><textarea name="address_text" placeholder="บ้านเลขที่ หมู่ ถนน ตำบล อำเภอ จังหวัด"></textarea></div>
+        <div class="field"><label>เบอร์โทรศัพท์</label><input name="phone" inputmode="tel" maxlength="30"></div></div>
         <label class="checkbox-row"><input type="checkbox" name="consent" required> ผู้รับบริการได้รับแจ้งวัตถุประสงค์และยินยอมให้เก็บข้อมูลเพื่อการคัดกรองสุขภาพ *</label>
         <div class="notice warn">กรุณาตรวจสอบชื่อ เลขบัตร และวันเกิดให้ถูกต้องก่อนยืนยัน เลขประจำตัวประชาชนเป็นข้อมูลอ่อนไหว</div>
         <div class="form-actions"><button type="reset" class="btn secondary">ล้างข้อมูล</button><button type="submit" class="btn primary">บันทึกและไปหน้าพิมพ์ →</button></div>
@@ -669,7 +667,7 @@ async function openExcelImport(){
       if(!rawFirst)errors.push("ไม่มีชื่อ");
       if(!lastName)errors.push("ไม่มีนามสกุล");
       if(date.error)errors.push(date.error);
-      const address={raw:"",postal_code:""};
+      const address={};
       results.push({
         rowNumber:(Number(headerSelect.value)||0)+index+2,
         nationalId,firstName,lastName,dateOfBirth:date.value,sex,
@@ -793,7 +791,7 @@ async function submitRegistration(event) {
   if(!validateThaiId(nationalId)){toast("เลขบัตรประชาชนไม่ผ่านการตรวจสอบหลักที่ 13 กรุณาตรวจเลขจากบัตรอีกครั้ง","error");$("#reg-national-id").focus();return;}
   if(!values.event_id){toast("กรุณาสร้างหรือเลือกรอบออกหน่วยก่อน","error");return;}
   const submit=$("button[type=submit]",form); submit.disabled=true; submit.textContent="กำลังบันทึก...";
-  const address={raw:values.address_text||"",postal_code:values.postal_code||""};
+  const address={};
   const payload={
     action:"register",mutationId:crypto.randomUUID(),eventId:values.event_id,nationalId,
     firstName:registeredFirstName,lastName:values.last_name,dateOfBirth,
