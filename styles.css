@@ -103,3 +103,9 @@
 .print-table.template-screening-table{
   height:100%;
 }
+
+/* Continuous day / month / year entry for registration */
+.dob-entry{display:grid;grid-template-columns:minmax(0,1fr) 10px minmax(0,1fr) 10px minmax(0,1.45fr);align-items:center;gap:5px}
+.dob-entry input{width:100%;min-width:0;text-align:center;padding:10px 5px!important;font-variant-numeric:tabular-nums}
+.dob-entry span{text-align:center;color:#7c8c99;font-size:12px}
+@media(max-width:700px){.dob-entry{max-width:290px}}
