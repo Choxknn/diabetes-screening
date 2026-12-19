@@ -377,35 +377,94 @@ function parseRegistrationBirthDate(dayValue,monthValue,yearValue) {
   if(day<1||day>monthDays[month-1])return {value:null,error:"วันที่ไม่ถูกต้องตามเดือนและปีที่เลือก"};
   return {value:String(year).padStart(4,"0")+"-"+String(month).padStart(2,"0")+"-"+String(day).padStart(2,"0"),error:null};
 }
-function parseThaiNameFromOcr(raw) {
-  const lines=thDigits(raw).split(/[\r\n]+/).map(line=>line.trim()).filter(Boolean);
-  for(const line of lines){
-    const clean=line.replace(/ชื่อตัวและชื่อสกุล|ชื่อ-นามสกุล|Name and Last name/gi," ").trim();
-    const match=clean.match(/(นางสาว|เด็กชาย|เด็กหญิง|นาย|นาง)\s*([ก-๙]{2,30})\s+([ก-๙]{2,40})/);
-    if(match){
-      const prefix=match[1];
-      return {
-        firstName:match[2],
-        lastName:match[3].trim(),
-        sex:(prefix==="นางสาว"||prefix==="นาง"||prefix==="เด็กหญิง")?"female":"male"
-      };
-    }
+let xlsxLibraryPromise=null;
+async function loadXlsxLibrary(){
+  if(window.XLSX?.read)return window.XLSX;
+  if(!xlsxLibraryPromise){
+    xlsxLibraryPromise=new Promise((resolve,reject)=>{
+      const existing=document.querySelector("script[data-screencare-xlsx]");
+      if(existing){
+        existing.addEventListener("load",()=>resolve(window.XLSX),{once:true});
+        existing.addEventListener("error",()=>reject(new Error("โหลดเครื่องมืออ่าน Excel ไม่สำเร็จ")),{once:true});
+        return;
+      }
+      const script=document.createElement("script");
+      script.src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js";
+      script.async=true;
+      script.dataset.screencareXlsx="true";
+      script.onload=()=>window.XLSX?.read?resolve(window.XLSX):reject(new Error("ไม่พบเครื่องมืออ่าน Excel"));
+      script.onerror=()=>reject(new Error("โหลดเครื่องมืออ่าน Excel ไม่สำเร็จ กรุณาตรวจสอบอินเทอร์เน็ต"));
+      document.head.appendChild(script);
+    }).catch((error)=>{xlsxLibraryPromise=null;throw error;});
   }
-  return null;
+  return xlsxLibraryPromise;
+}
+function normalizeImportedBirthDate(value,XLSX){
+  if(value===null||value===undefined||String(value).trim()==="")return {value:null,error:null};
+  if(value instanceof Date&&!Number.isNaN(value.getTime())){
+    return parseRegistrationBirthDate(value.getDate(),value.getMonth()+1,value.getFullYear());
+  }
+  if(typeof value==="number"&&Number.isFinite(value)){
+    const dateParts=XLSX.SSF.parse_date_code(value);
+    if(!dateParts)return {value:null,error:"รูปแบบวันที่ใน Excel ไม่ถูกต้อง"};
+    return parseRegistrationBirthDate(dateParts.d,dateParts.m,dateParts.y);
+  }
+  const text=thDigits(String(value).trim()).replace(/[０-９]/g,(digit)=>String.fromCharCode(digit.charCodeAt(0)-0xFEE0));
+  let match=text.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
+  if(match)return parseRegistrationBirthDate(match[3],match[2],match[1]);
+  match=text.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);
+  if(match)return parseRegistrationBirthDate(match[1],match[2],match[3]);
+  match=text.match(/^(\d{1,2})(\d{2})(\d{4})$/);
+  if(match)return parseRegistrationBirthDate(match[1],match[2],match[3]);
+  return {value:null,error:"วันที่ต้องเป็น วว/ดด/ปปปป หรือ ปปปป-ดด-วว"};
+}
+function normalizeImportedSex(value,prefix){
+  const text=String(value??"").trim().toLowerCase();
+  if(["หญิง","ญ","f","female","woman","เพศหญิง"].includes(text))return "female";
+  if(["ชาย","ช","m","male","man","เพศชาย"].includes(text))return "male";
+  if(["อื่น","อื่นๆ","อื่น ๆ","other","lgbtq"].includes(text))return "other";
+  if(["ไม่ระบุ","ไม่ทราบ","unspecified","unknown",""].includes(text)){
+    if(["นาง","นางสาว","เด็กหญิง"].includes(prefix))return "female";
+    if(["นาย","เด็กชาย"].includes(prefix))return "male";
+    return "unspecified";
+  }
+  return "unspecified";
+}
+function guessImportColumn(headers,field){
+  const patterns={
+    national_id:["เลขประจำตัวประชาชน","เลขบัตรประชาชน","เลขบัตร","national id","citizen id","id card"],
+    prefix:["คำนำหน้า","คำนำ","prefix","title"],
+    first_name:["ชื่อจริง","ชื่อ","first name","firstname"],
+    last_name:["นามสกุล","สกุล","last name","lastname","surname"],
+    date_of_birth:["วันเดือนปีเกิด","วันเกิด","วันที่เกิด","date of birth","birthdate","dob"],
+    sex:["เพศ","gender","sex"],
+    phone:["เบอร์โทรศัพท์","เบอร์โทร","โทรศัพท์","มือถือ","phone","mobile","telephone"],
+    address:["ที่อยู่","address"],
+    postal_code:["รหัสไปรษณีย์","ไปรษณีย์","postal code","postcode","zip"]
+  };
+  const normalized=(value)=>String(value??"").toLowerCase().replace(/[\s_-]/g,"");
+  const needles=(patterns[field]||[]).map(normalized);
+  const index=headers.findIndex((header)=>needles.some((needle)=>normalized(header).includes(needle)));
+  return index<0?"":String(index);
+}
+function excelColumnLetter(index){
+  let value=index+1,result="";
+  while(value){const remainder=(value-1)%26;result=String.fromCharCode(65+remainder)+result;value=Math.floor((value-1)/26);}
+  return result;
 }
 async function renderRegister() {
   await refreshEvents();
   const openEvents=state.events.filter((event)=>event.status==="open" || event.status==="planned");
   const chosen=state.preselectedEvent || openEvents.find((event)=>event.status==="open")?.id || "";
   state.preselectedEvent=null;
-  $("#view-container").innerHTML = `
-    <div class="page-head"><div><h1>ลงทะเบียนผู้รับบริการ</h1><p>กรอกข้อมูลหรือใช้กล้องมือถืออ่านบัตรประชาชน ข้อมูลต้องได้รับการยืนยันจากเจ้าหน้าที่ก่อนบันทึก</p></div></div>
+  $("#view-container").innerHTML = \`
+    <div class="page-head"><div><h1>ลงทะเบียนผู้รับบริการ</h1><p>กรอกข้อมูลรายบุคคล หรือนำเข้ารายชื่อจากไฟล์ Excel โดยเลือกคอลัมน์และตรวจสอบก่อนยืนยัน</p></div><button class="btn primary" type="button" id="import-excel-open">⇧ นำเข้าจาก Excel</button></div>
     <div class="grid two-col">
       <div class="card"><form id="registration-form" class="stack">
-        <div class="field"><label>เลือกรอบออกหน่วย *</label><select name="event_id" id="reg-event" required>${openEvents.map((event)=>"<option value='"+event.id+"' "+(chosen===event.id?"selected":"")+">"+esc(event.title)+" · "+fmtDate(event.event_date)+"</option>").join("")}</select></div>
+        <div class="field"><label>เลือกรอบออกหน่วย *</label><select name="event_id" id="reg-event" required>\${openEvents.map((event)=>"<option value='"+event.id+"' "+(chosen===event.id?"selected":"")+">"+esc(event.title)+" · "+fmtDate(event.event_date)+"</option>").join("")}</select></div>
         <div class="divider"></div>
-        <div class="row space-between"><h3 class="section-title" style="margin:0">ข้อมูลจากบัตรประชาชน</h3><span class="badge info">OCR เลขบัตร + ตรวจสอบเลข</span></div>
-        <div class="field"><label>เลขประจำตัวประชาชน 13 หลัก *</label><div class="id-entry"><input id="reg-national-id" inputmode="numeric" maxlength="32" autocomplete="off" required placeholder="กรอกเลข 13 หลัก"><button class="btn secondary" type="button" id="scan-open">▣ สแกนบัตร</button></div><span class="hint">OCR อ่านเลขบัตรเฉพาะบริเวณเลข 13 หลักและตรวจเลขตรวจสอบก่อนกรอก ชื่อ-นามสกุลให้ตรวจจากบัตรจริง ไม่เก็บภาพบัตรโดยอัตโนมัติ</span></div>
+        <div class="row space-between"><h3 class="section-title" style="margin:0">ข้อมูลผู้รับบริการ</h3><span class="badge info">กรอกข้อมูลด้วยตนเอง</span></div>
+        <div class="field"><label>เลขประจำตัวประชาชน 13 หลัก *</label><input id="reg-national-id" inputmode="numeric" maxlength="32" autocomplete="off" required placeholder="กรอกเลข 13 หลัก"><span class="hint">ระบบตรวจสอบเลขบัตร 13 หลักก่อนบันทึก</span></div>
         <div class="form-grid">
         <div class="field"><label>คำนำหน้า</label><select name="prefix" id="reg-prefix"><option value="">เลือกคำนำหน้า</option><option value="นาย">นาย</option><option value="นาง">นาง</option><option value="นางสาว">นางสาว</option><option value="เด็กชาย">เด็กชาย</option><option value="เด็กหญิง">เด็กหญิง</option></select></div>
         <div class="field"><label>ชื่อ *</label><input name="first_name" required maxlength="120" placeholder="ไม่ต้องใส่คำนำหน้า"></div>
@@ -416,23 +475,23 @@ async function renderRegister() {
           <input id="reg-dob-month" type="text" inputmode="numeric" maxlength="2" placeholder="เดือน" autocomplete="off" aria-label="เดือนเกิด">
           <span>/</span>
           <input id="reg-dob-year" type="text" inputmode="numeric" maxlength="4" placeholder="ปี" autocomplete="off" aria-label="ปีเกิด">
-        </div><input type="hidden" name="date_of_birth" id="reg-date-of-birth"><span class="hint">พิมพ์วัน → เดือน → ปี ได้ต่อเนื่อง รองรับทั้ง พ.ศ. และ ค.ศ. (เช่น 12 / 03 / 2540 หรือ 1997)</span></div>
+        </div><input type="hidden" name="date_of_birth" id="reg-date-of-birth"><span class="hint">พิมพ์วัน → เดือน → ปี ได้ต่อเนื่อง รองรับทั้ง พ.ศ. และ ค.ศ.</span></div>
         <div class="field"><label>เพศ</label><select name="sex" id="reg-sex"><option value="unspecified">ไม่ระบุ</option><option value="female">หญิง</option><option value="male">ชาย</option><option value="other">อื่น ๆ</option></select></div>
         <div class="field"><label>เบอร์โทรศัพท์</label><input name="phone" inputmode="tel" maxlength="30"></div>
         <div class="field"><label>รหัสไปรษณีย์</label><input name="postal_code" maxlength="10"></div></div>
         <div class="field"><label>ที่อยู่</label><textarea name="address_text" placeholder="บ้านเลขที่ หมู่ ถนน ตำบล อำเภอ จังหวัด"></textarea></div>
         <label class="checkbox-row"><input type="checkbox" name="consent" required> ผู้รับบริการได้รับแจ้งวัตถุประสงค์และยินยอมให้เก็บข้อมูลเพื่อการคัดกรองสุขภาพ *</label>
-        <div class="notice warn">กรุณาตรวจสอบชื่อ เลขบัตร และวันเกิดจากบัตรจริงทุกครั้งก่อนยืนยัน เลขประจำตัวประชาชนเป็นข้อมูลอ่อนไหว</div>
+        <div class="notice warn">กรุณาตรวจสอบชื่อ เลขบัตร และวันเกิดให้ถูกต้องก่อนยืนยัน เลขประจำตัวประชาชนเป็นข้อมูลอ่อนไหว</div>
         <div class="form-actions"><button type="reset" class="btn secondary">ล้างข้อมูล</button><button type="submit" class="btn primary">บันทึกและไปหน้าพิมพ์ →</button></div>
       </form></div>
       <div class="stack">
-        <div class="card"><h3 class="section-title">วิธีสแกนด้วยมือถืออีกเครื่อง</h3>
-          <div class="scan-box"><div class="scan-icon">▣</div><strong>เลือกอุปกรณ์สแกนบัตร</strong><p class="small-text">ใช้กล้องในอุปกรณ์นี้ หรือจับคู่มือถืออีกเครื่องเป็นเครื่องสแกนประจำ ใช้ซ้ำได้จนกว่าจะรีเซ็ต</p><div class="button-row" style="justify-content:center"><button class="btn secondary" type="button" id="scan-open-side">กล้องเครื่องนี้</button><button class="btn primary" type="button" id="remote-scan-open">สแกนด้วยมือถืออีกเครื่อง</button></div></div>
-          <div class="divider"></div><div class="small-text">จับคู่มือถือเพียงครั้งเดียวแล้วใช้สแกนได้ต่อเนื่อง ไม่ต้องสร้าง QR ใหม่ทุกครั้ง จนกว่าจะกดรีเซ็ตเปลี่ยนเครื่อง ภาพบัตรประมวลผลบนมือถือและไม่ถูกส่งขึ้นเซิร์ฟเวอร์</div>
+        <div class="card"><h3 class="section-title">พิมพ์บัตร / เอกสารผู้รับบริการ</h3>
+          <div class="scan-box"><div class="scan-icon">▤</div><strong>บันทึกแล้วไปหน้าพิมพ์</strong><p class="small-text">เมื่อลงทะเบียนรายบุคคล ระบบจะเปิดหน้าเลือกแบบฟอร์มเพื่อพิมพ์ทันที ส่วนรายชื่อที่นำเข้าจาก Excel สามารถเปิดพิมพ์แยกรายคนได้จากหน้าผู้รับบริการ</p><button class="btn secondary full" type="button" id="go-patients-print">เปิดรายการผู้รับบริการ</button></div>
         </div>
-        <div class="card"><h3 class="section-title">การทำงานออฟไลน์</h3><p class="small-text">เมื่อไม่มีอินเทอร์เน็ต ระบบจะเข้ารหัสข้อมูลลงในคิวของอุปกรณ์นี้ และรอส่งเมื่อกลับมาออนไลน์ ต้องเข้าสู่ระบบด้วยบัญชีที่ได้รับอนุมัติแล้ว</p><span class="badge ${navigator.onLine?"success":"warning"}">${navigator.onLine?"เชื่อมต่อฐานข้อมูลได้":"กำลังทำงานออฟไลน์"}</span></div>
+        <div class="card"><h3 class="section-title">นำเข้ารายชื่อหลายคน</h3><p class="small-text">รองรับไฟล์ .xlsx, .xls และ .csv อ่านไฟล์ในอุปกรณ์นี้ ไม่ส่งไฟล์ Excel ขึ้นเซิร์ฟเวอร์ สามารถเลือกคอลัมน์ ตรวจข้อมูล และยืนยันก่อนนำเข้า</p><button class="btn primary full" type="button" id="import-excel-side">เลือกไฟล์ Excel</button></div>
+        <div class="card"><h3 class="section-title">การทำงานออฟไลน์</h3><p class="small-text">ข้อมูลที่นำเข้าในช่วงออฟไลน์จะถูกเข้ารหัสเก็บไว้ในอุปกรณ์ และรอส่งเมื่อกลับมาออนไลน์</p><span class="badge \${navigator.onLine?"success":"warning"}">\${navigator.onLine?"เชื่อมต่อฐานข้อมูลได้":"กำลังทำงานออฟไลน์"}</span></div>
       </div>
-    </div>`;
+    </div>\`;
   const nationalIdInput=$("#reg-national-id");
   nationalIdInput.addEventListener("input",()=>{
     const cursor=nationalIdInput.selectionStart??nationalIdInput.value.length;
@@ -443,7 +502,6 @@ async function renderRegister() {
       const nextCursor=Math.min(normalized.length,normalizedBefore.length);
       nationalIdInput.setSelectionRange(nextCursor,nextCursor);
     }
-    nationalIdInput.classList.remove("ocr-valid","ocr-review");
   });
   const dobInputs=[$("#reg-dob-day"),$("#reg-dob-month"),$("#reg-dob-year")];
   const hiddenDob=$("#reg-date-of-birth");
@@ -463,9 +521,7 @@ async function renderRegister() {
       if(input.value.length===Number(input.maxLength)&&index<2)dobInputs[index+1].focus();
     });
     input.addEventListener("keydown",(event)=>{
-      if(event.key==="Backspace"&&!input.value&&index>0){
-        dobInputs[index-1].focus();
-      }
+      if(event.key==="Backspace"&&!input.value&&index>0)dobInputs[index-1].focus();
     });
   });
   $("#reg-prefix").addEventListener("change",()=>{
@@ -473,242 +529,231 @@ async function renderRegister() {
     const selectedPrefix=$("#reg-prefix").value;
     if(prefixSex[selectedPrefix])$("#reg-sex").value=prefixSex[selectedPrefix];
   });
-  $("#scan-open").onclick=openCamera;
-  $("#scan-open-side").onclick=openCamera;
-  $("#remote-scan-open").onclick=()=>openRemoteScan($("#reg-event").value);
   $("#registration-form").onsubmit=submitRegistration;
+  $("#go-patients-print").onclick=()=>setView("patients");
+  $("#import-excel-open").onclick=openExcelImport;
+  $("#import-excel-side").onclick=openExcelImport;
 }
-async function openCamera() {
-  if (!navigator.mediaDevices?.getUserMedia) {toast("อุปกรณ์หรือเบราว์เซอร์นี้ไม่รองรับกล้อง กรุณาใช้ HTTPS","error");return;}
-  let stream;
-  try {
-    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"},width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:24,max:30}},audio:false});
-  } catch (error) {toast("เปิดกล้องไม่ได้: "+error.message,"error");return;}
+
+async function openExcelImport(){
+  const openEvents=state.events.filter((event)=>event.status==="open"||event.status==="planned");
+  const selectedEvent=$("#reg-event")?.value||openEvents.find((event)=>event.status==="open")?.id||"";
   const backdrop=document.createElement("div");
   backdrop.className="modal-backdrop";
-  backdrop.innerHTML="<div class='modal'><div class='modal-head'><h3>สแกนบัตรประชาชน</h3><button class='icon-btn' id='camera-close'>✕</button></div>"+
-    "<div class='video-stage scan-video-stage'><video id='camera-video' autoplay playsinline></video><canvas id='camera-card-overlay' class='card-detect-overlay'></canvas><div class='card-guide'><span id='card-guide-label'>กำลังค้นหาบัตร...</span></div></div>"+
-    "<div class='stack' style='margin-top:13px'><div id='ocr-progress' class='notice info'>กำลังเตรียมระบบสแกน วางบัตรให้เห็นครบทั้งใบ ระบบจะจับกรอบและอ่านเลขให้อัตโนมัติ</div>"+
-    "<div class='field'><label>ข้อความ OCR ที่อ่านได้ (ใช้ตรวจเทียบเท่านั้น)</label><textarea id='ocr-raw-preview' rows='3' readonly placeholder='เลขที่อ่านได้จะปรากฏที่นี่'></textarea></div>"+
-    "<div class='button-row'><button class='btn primary' id='camera-capture'>ลองอ่านอีกครั้ง</button><button class='btn secondary' id='camera-cancel'>ปิดกล้อง</button></div>"+
-    "<div class='small-text'>ระบบอ่านเลข 13 หลัก ตรวจเลขตรวจสอบก่อนกรอก และไม่เดาชื่อ-นามสกุลอัตโนมัติ</div></div></div>";
+  backdrop.innerHTML=\`<div class="modal excel-import-modal">
+    <div class="modal-head"><div><h3>นำเข้ารายชื่อจาก Excel</h3><p class="small-text">เลือกไฟล์ → จับคู่คอลัมน์ → ตรวจสอบ → ยืนยันนำเข้า</p></div><button class="icon-btn" id="excel-import-close" type="button">✕</button></div>
+    <div class="stack">
+      <div class="field"><label>รอบออกหน่วยที่จะนำเข้า *</label><select id="excel-import-event">\${openEvents.map((event)=>"<option value='"+event.id+"' "+(selectedEvent===event.id?"selected":"")+">"+esc(event.title)+" · "+fmtDate(event.event_date)+"</option>").join("")}</select></div>
+      <div class="notice info">ไฟล์จะถูกอ่านภายในเบราว์เซอร์เท่านั้น ไม่ได้อัปโหลดไฟล์ต้นฉบับขึ้นเซิร์ฟเวอร์ ระบบจะส่งเฉพาะข้อมูลแต่ละแถวที่ตรวจสอบแล้วเข้าสู่ฐานข้อมูล</div>
+      <div class="field"><label>เลือกไฟล์ Excel (.xlsx, .xls) หรือ CSV</label><input id="excel-import-file" type="file" accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv"><span class="hint">แนะนำให้แถวแรกเป็นชื่อคอลัมน์ เช่น เลขบัตร, ชื่อ, นามสกุล, วันเกิด, เพศ</span></div>
+      <div id="excel-import-config" class="stack hide">
+        <div class="form-grid">
+          <div class="field"><label>แผ่นงาน (Sheet)</label><select id="excel-import-sheet"></select></div>
+          <div class="field"><label>แถวหัวตาราง</label><select id="excel-import-header-row">\${Array.from({length:10},(_,i)=>"<option value='"+i+"'>แถวที่ "+(i+1)+"</option>").join("")}</select></div>
+        </div>
+        <div class="row space-between"><h4 class="section-title" style="margin:0">จับคู่คอลัมน์</h4><button class="btn secondary small" type="button" id="excel-import-map">อ่านหัวตารางใหม่</button></div>
+        <p class="small-text">เลือกว่าคอลัมน์ใดใน Excel คือข้อมูลอะไร โดยเลขบัตร, ชื่อ และนามสกุลเป็นข้อมูลจำเป็น</p>
+        <div id="excel-import-mapping" class="excel-map-grid"></div>
+        <div class="button-row"><button class="btn secondary" type="button" id="excel-import-preview">ตรวจสอบข้อมูลตัวอย่าง</button></div>
+        <div id="excel-import-preview-area" class="stack"></div>
+      </div>
+      <div id="excel-import-status" class="small-text" aria-live="polite"></div>
+      <div class="form-actions"><button class="btn secondary" type="button" id="excel-import-cancel">ปิด</button><button class="btn primary" type="button" id="excel-import-confirm" disabled>ยืนยันนำเข้าข้อมูล</button></div>
+    </div>
+  </div>\`;
   document.body.appendChild(backdrop);
-  const ocrUtils=await import("./ocr-utils.js");
-  ocrUtils.preloadCardDetector().catch((error)=>console.warn("Card detector preload failed",error));
-  ocrUtils.preloadThaiIdOcr().catch((error)=>console.warn("OCR preload failed",error));
-  const video=$("#camera-video",backdrop);video.srcObject=stream;
-  try{await video.play();}catch(error){stream.getTracks().forEach((track)=>track.stop());backdrop.remove();toast("เริ่มกล้องไม่สำเร็จ: "+error.message,"error");return;}
-  const overlay=$("#camera-card-overlay",backdrop);
-  const overlayContext=overlay.getContext("2d");
-  let autoScanTimer=null,autoBusy=false,stableFrames=0,previousBox=null,lastScan=0,closed=false;
-  let awaitingCardRemoval=false,cardGoneFrames=0;
-  const close=()=>{closed=true;if(autoScanTimer)clearTimeout(autoScanTimer);stream.getTracks().forEach((track)=>track.stop());backdrop.remove();};
-  $("#camera-close",backdrop).onclick=close;
-  $("#camera-cancel",backdrop).onclick=close;
-  const runOcr=async(points=null)=>{
-    const button=$("#camera-capture",backdrop);
-    if(closed||autoBusy||!video.videoWidth)return;
-    if(awaitingCardRemoval){$("#ocr-progress",backdrop).textContent="อ่านบัตรใบนี้แล้ว กรุณานำบัตรออกจากกรอบก่อนสแกนใบถัดไป";return;}
-    autoBusy=true;button.disabled=true;button.textContent="กำลังอ่านเลข...";
-    try{
-      const result=await ocrUtils.recognizeThaiIdCard(video,(message)=>{$("#ocr-progress",backdrop).textContent=message;},{points});
-      $("#ocr-raw-preview",backdrop).value=result.ocrText||"";
-      const field=$("#reg-national-id");
-      if(result.nationalId){
-        field.value=result.nationalId;field.classList.remove("ocr-review");field.classList.add("ocr-valid");
-        $("#ocr-progress",backdrop).className="notice good";
-        $("#ocr-progress",backdrop).textContent="✓ อ่านเลข 13 หลักและผ่านการตรวจสอบแล้ว ข้อมูลถูกเติมในแบบฟอร์ม นำบัตรออกเพื่อสแกนใบถัดไป";
-        $("#card-guide-label",backdrop).textContent="อ่านสำเร็จ ✓";
-        awaitingCardRemoval=true;cardGoneFrames=0;stableFrames=0;previousBox=null;
-        toast("อ่านเลขบัตรและเติมข้อมูลแล้ว","success");
-        setTimeout(()=>field.classList.remove("ocr-valid"),3500);
-      }else if(result.suggestion){
-        field.classList.remove("ocr-valid");field.classList.add("ocr-review");
-        $("#ocr-progress",backdrop).className="notice warn";
-        $("#ocr-progress",backdrop).textContent="อ่านได้เลขที่อาจเป็นไปได้ แต่ยังไม่ยืนยัน จึงยังไม่เติมลงแบบฟอร์ม กรุณาสแกนซ้ำหรือกรอกเลขจากบัตรจริง";
-      }else{
-        $("#ocr-progress",backdrop).className="notice warn";
-        $("#ocr-progress",backdrop).textContent="ยังอ่านเลขได้ไม่ชัดหรือเลขตรวจสอบไม่ผ่าน กรุณาจัดบัตรให้ชัด ระบบจะลองใหม่อัตโนมัติ";
-      }
-    }catch(error){
-      $("#ocr-progress",backdrop).className="notice warn";
-      $("#ocr-progress",backdrop).textContent="อ่านบัตรไม่สำเร็จ: "+error.message;
-    }finally{
-      autoBusy=false;button.disabled=false;button.textContent="ลองอ่านอีกครั้ง";
-    }
+  const close=()=>backdrop.remove();
+  $("#excel-import-close",backdrop).onclick=close;
+  $("#excel-import-cancel",backdrop).onclick=close;
+  const fileInput=$("#excel-import-file",backdrop);
+  const config=$("#excel-import-config",backdrop);
+  const sheetSelect=$("#excel-import-sheet",backdrop);
+  const headerSelect=$("#excel-import-header-row",backdrop);
+  const mappingBox=$("#excel-import-mapping",backdrop);
+  const previewArea=$("#excel-import-preview-area",backdrop);
+  const status=$("#excel-import-status",backdrop);
+  const confirmButton=$("#excel-import-confirm",backdrop);
+  let XLSX=null,workbook=null,grid=[],header=[],mappedRows=[],validRows=[];
+  let previewReady=false,importing=false;
+
+  const fields=[
+    ["national_id","เลขประจำตัวประชาชน *",true],
+    ["prefix","คำนำหน้า",false],
+    ["first_name","ชื่อ *",true],
+    ["last_name","นามสกุล *",true],
+    ["date_of_birth","วันเกิด",false],
+    ["sex","เพศ",false],
+    ["phone","เบอร์โทรศัพท์",false],
+    ["address","ที่อยู่",false],
+    ["postal_code","รหัสไปรษณีย์",false]
+  ];
+  const getCurrentSheet=()=>workbook?.Sheets?.[sheetSelect.value];
+  const getHeader=()=>{
+    const rows=XLSX.utils.sheet_to_json(getCurrentSheet(),{header:1,defval:"",raw:true});
+    const rowIndex=Number(headerSelect.value)||0;
+    return {rows,headerRow:rowIndex,headers:(rows[rowIndex]||[]).map((value,index)=>String(value??"").trim()||("คอลัมน์ "+excelColumnLetter(index)))};
   };
-  $("#camera-capture",backdrop).onclick=()=>runOcr();
-  const tick=async()=>{
-    autoScanTimer=null;
-    if(closed)return;
-    if(autoBusy){autoScanTimer=setTimeout(tick,180);return;}
+  const readMapping=()=>Object.fromEntries(fields.map(([key])=>{
+    const select=$("[data-excel-field='"+key+"']",mappingBox);
+    return [key,select?.value??""];
+  }));
+  const resetPreview=()=>{
+    previewReady=false;mappedRows=[];validRows=[];
+    previewArea.innerHTML="";
+    confirmButton.disabled=true;
+  };
+  const renderMapping=()=>{
+    if(!workbook)return;
+    const data=getHeader();grid=data.rows;header=data.headers;
+    const columns=header.map((value,index)=>({index,label:excelColumnLetter(index)+" · "+value}));
+    mappingBox.innerHTML=fields.map(([key,label])=>{
+      const guess=guessImportColumn(header,key);
+      return "<div class='field'><label>"+label+"</label><select data-excel-field='"+key+"'><option value=''>— ไม่ใช้คอลัมน์นี้ —</option>"+
+        columns.map((column)=>"<option value='"+column.index+"' "+(guess===String(column.index)?"selected":"")+">"+esc(column.label)+"</option>").join("")+"</select></div>";
+    }).join("");
+    $$("[data-excel-field]",mappingBox).forEach((select)=>select.addEventListener("change",resetPreview));
+    resetPreview();
+  };
+  const getCell=(row,mapping,key)=>{
+    const index=mapping[key];
+    return index===""||index===undefined?"":row[Number(index)]??"";
+  };
+  const makePreview=()=>{
+    const mapping=readMapping();
+    for(const required of ["national_id","first_name","last_name"]){
+      if(mapping[required]===""){
+        toast("กรุณาเลือกคอลัมน์ "+fields.find((field)=>field[0]===required)[1].replace(" *",""),"error");
+        return;
+      }
+    }
+    const sourceRows=grid.slice((Number(headerSelect.value)||0)+1);
+    const seenIds=new Set();
+    const results=[];
+    sourceRows.forEach((row,index)=>{
+      if(!row||row.every((cell)=>String(cell??"").trim()===""))return;
+      const nationalId=normalizeThaiNationalId(getCell(row,mapping,"national_id"));
+      const prefix=String(getCell(row,mapping,"prefix")??"").trim();
+      const rawFirst=String(getCell(row,mapping,"first_name")??"").trim();
+      const rawLast=String(getCell(row,mapping,"last_name")??"").trim();
+      const firstName=(prefix&&!rawFirst.startsWith(prefix)?prefix+" ":"")+rawFirst;
+      const lastName=rawLast;
+      const rawDate=getCell(row,mapping,"date_of_birth");
+      const date=normalizeImportedBirthDate(rawDate,XLSX);
+      const sex=normalizeImportedSex(getCell(row,mapping,"sex"),prefix);
+      const errors=[];
+      if(!nationalId)errors.push("ไม่มีเลขบัตรประชาชน");
+      else if(!validateThaiId(nationalId))errors.push("เลขบัตรประชาชนไม่ผ่านการตรวจสอบ");
+      else if(seenIds.has(nationalId))errors.push("เลขบัตรซ้ำในไฟล์");
+      else seenIds.add(nationalId);
+      if(!rawFirst)errors.push("ไม่มีชื่อ");
+      if(!lastName)errors.push("ไม่มีนามสกุล");
+      if(date.error)errors.push(date.error);
+      const address=String(getCell(row,mapping,"address")??"").trim();
+      const postalCode=String(getCell(row,mapping,"postal_code")??"").trim();
+      results.push({
+        rowNumber:(Number(headerSelect.value)||0)+index+2,
+        nationalId,firstName,lastName,dateOfBirth:date.value,sex,
+        phone:String(getCell(row,mapping,"phone")??"").trim(),
+        address:{raw:address,postal_code:postalCode},
+        errors
+      });
+    });
+    mappedRows=results;
+    validRows=results.filter((item)=>!item.errors.length);
+    previewReady=true;
+    const invalid=results.length-validRows.length;
+    const maskId=(value)=>value?("•••••••••"+value.slice(-4)):"—";
+    previewArea.innerHTML="<div class='grid stats-grid excel-import-stats'>"+
+      "<div class='stat-card'><div><div class='label'>ทั้งหมด</div><div class='value'>"+results.length+"</div></div></div>"+
+      "<div class='stat-card'><div><div class='label'>พร้อมนำเข้า</div><div class='value'>"+validRows.length+"</div></div></div>"+
+      "<div class='stat-card'><div><div class='label'>ต้องแก้ไข / ข้าม</div><div class='value'>"+invalid+"</div></div></div></div>"+
+      "<div class='notice "+(invalid?"warn":"good")+"'>"+(invalid?"ระบบจะนำเข้าเฉพาะแถวที่ถูกต้อง แถวที่มีปัญหาจะถูกข้าม":"ข้อมูลทุกแถวผ่านการตรวจสอบเบื้องต้นแล้ว")+". เลขบัตรที่มีอยู่ในระบบจะอัปเดตข้อมูลบุคคลเดิม และไม่สร้างการลงทะเบียนซ้ำในรอบเดียวกัน</div>"+
+      "<div class='table-wrap excel-preview-table'><table class='data-table'><thead><tr><th>แถว</th><th>เลขบัตร</th><th>ชื่อ-นามสกุล</th><th>วันเกิด</th><th>ผลตรวจ</th></tr></thead><tbody>"+
+      results.slice(0,30).map((item)=>"<tr><td>"+item.rowNumber+"</td><td>"+maskId(item.nationalId)+"</td><td>"+esc(item.firstName+" "+item.lastName)+"</td><td>"+esc(item.dateOfBirth||"—")+"</td><td>"+(item.errors.length?"<span class='badge danger'>"+esc(item.errors.join(", "))+"</span>":"<span class='badge success'>พร้อมนำเข้า</span>")+"</td></tr>").join("")+
+      "</tbody></table></div>"+(results.length>30?"<div class='small-text'>แสดงตัวอย่าง 30 แถวแรก จากทั้งหมด "+results.length+" แถว</div>":"")+
+      "<label class='checkbox-row excel-consent'><input type='checkbox' id='excel-import-consent'> ยืนยันว่าผู้รับบริการในไฟล์ได้รับแจ้งและยินยอมให้เก็บข้อมูล หรือมีอำนาจ/ฐานทางกฎหมายในการนำเข้าข้อมูลเพื่อการคัดกรองสุขภาพ</label>";
+    confirmButton.disabled=validRows.length===0;
+    $("#excel-import-consent",previewArea).addEventListener("change",(event)=>{
+      confirmButton.disabled=!event.target.checked||validRows.length===0;
+    });
+    status.textContent="ตรวจสอบเสร็จแล้ว";
+  };
+
+  fileInput.addEventListener("change",async()=>{
+    resetPreview();
+    const file=fileInput.files?.[0];
+    if(!file)return;
+    if(file.size>15*1024*1024){status.textContent="ไฟล์ต้องมีขนาดไม่เกิน 15 MB";fileInput.value="";return;}
+    if(!/\.(xlsx|xls|csv)$/i.test(file.name)){status.textContent="รองรับเฉพาะไฟล์ .xlsx, .xls และ .csv";fileInput.value="";return;}
+    status.textContent="กำลังอ่านไฟล์ในอุปกรณ์...";
     try{
-      const located=await ocrUtils.detectAndRectifyThaiIdCard(video,{rectify:false,maxDimension:640});
-      if(overlay.width!==video.videoWidth)overlay.width=video.videoWidth;
-      if(overlay.height!==video.videoHeight)overlay.height=video.videoHeight;
-      overlayContext.clearRect(0,0,overlay.width,overlay.height);
-      if(!located.found){
-        stableFrames=0;previousBox=null;
-        if(awaitingCardRemoval){
-          cardGoneFrames++;
-          if(cardGoneFrames>=3){
-            awaitingCardRemoval=false;cardGoneFrames=0;
-            $("#card-guide-label",backdrop).textContent="พร้อมสแกนบัตรใบถัดไป";
-            $("#ocr-progress",backdrop).className="notice info";
-            $("#ocr-progress",backdrop).textContent="พร้อมสแกนบัตรใบถัดไป วางบัตรให้เห็นครบทั้งใบ";
-          }
+      XLSX=await loadXlsxLibrary();
+      const bytes=await file.arrayBuffer();
+      workbook=XLSX.read(bytes,{type:"array",cellDates:true});
+      if(!workbook.SheetNames?.length)throw new Error("ไม่พบแผ่นงานในไฟล์");
+      sheetSelect.innerHTML=workbook.SheetNames.map((name)=>"<option value='"+esc(name)+"'>"+esc(name)+"</option>").join("");
+      config.classList.remove("hide");
+      renderMapping();
+      status.textContent="อ่านไฟล์แล้ว กรุณาตรวจสอบหัวตารางและจับคู่คอลัมน์";
+    }catch(error){
+      status.textContent="อ่านไฟล์ไม่สำเร็จ: "+(error.message||error);
+      config.classList.add("hide");
+    }
+  });
+  sheetSelect.addEventListener("change",renderMapping);
+  headerSelect.addEventListener("change",renderMapping);
+  $("#excel-import-map",backdrop).onclick=renderMapping;
+  $("#excel-import-preview",backdrop).onclick=makePreview;
+
+  confirmButton.onclick=async()=>{
+    if(importing||!previewReady||!validRows.length)return;
+    if(!$("#excel-import-consent",previewArea)?.checked){toast("กรุณายืนยันสิทธิ์และความยินยอมก่อนนำเข้า","error");return;}
+    const eventId=$("#excel-import-event",backdrop).value;
+    if(!eventId){toast("กรุณาเลือกรอบออกหน่วย","error");return;}
+    if(validRows.length>500){toast("นำเข้าได้ไม่เกิน 500 รายการต่อครั้ง กรุณาแบ่งไฟล์","error");return;}
+    if(!window.confirm("ยืนยันนำเข้าข้อมูล "+validRows.length+" รายการใช่หรือไม่? แถวที่ไม่ผ่านการตรวจสอบจะถูกข้าม"))return;
+    importing=true;confirmButton.disabled=true;
+    $("#excel-import-cancel",backdrop).disabled=true;
+    let succeeded=0,queued=0,failed=0;
+    const errors=[];
+    for(let i=0;i<validRows.length;i++){
+      const item=validRows[i];
+      const payload={
+        action:"register",mutationId:crypto.randomUUID(),eventId,nationalId:item.nationalId,
+        firstName:item.firstName,lastName:item.lastName,dateOfBirth:item.dateOfBirth,
+        sex:item.sex,phone:item.phone||null,address:item.address,consentAt:new Date().toISOString()
+      };
+      try{
+        if(!navigator.onLine){
+          await queueOffline(payload);queued++;
         }else{
-          $("#card-guide-label",backdrop).textContent="กำลังค้นหาบัตร...";
-        }
-        return;
-      }
-      cardGoneFrames=0;
-      overlayContext.strokeStyle="#20d58a";overlayContext.lineWidth=Math.max(4,overlay.width/300);overlayContext.beginPath();
-      located.points.forEach((point,index)=>index?overlayContext.lineTo(point.x,point.y):overlayContext.moveTo(point.x,point.y));
-      overlayContext.closePath();overlayContext.stroke();
-      if(awaitingCardRemoval){
-        stableFrames=0;previousBox=null;
-        $("#card-guide-label",backdrop).textContent="อ่านสำเร็จ ✓ นำบัตรออก";
-        return;
-      }
-      const xs=located.points.map((point)=>point.x),ys=located.points.map((point)=>point.y);
-      const box={x:Math.min(...xs),y:Math.min(...ys),w:Math.max(...xs)-Math.min(...xs),h:Math.max(...ys)-Math.min(...ys)};
-      const frameWidth=video.videoWidth||1,frameHeight=video.videoHeight||1;
-      const stable=previousBox&&Math.abs(box.x-previousBox.x)<frameWidth*.012&&Math.abs(box.y-previousBox.y)<frameHeight*.012&&Math.abs(box.w-previousBox.w)<frameWidth*.016&&Math.abs(box.h-previousBox.h)<frameHeight*.016;
-      stableFrames=stable?stableFrames+1:1;previousBox=box;
-      $("#card-guide-label",backdrop).textContent="พบบัตรแล้ว "+stableFrames+"/2";
-      if(stableFrames>=2&&Date.now()-lastScan>1200){
-        stableFrames=0;lastScan=Date.now();
-        await runOcr(located.points);
-      }
-    }catch(error){
-      $("#ocr-progress",backdrop).textContent="กำลังค้นหาบัตร: "+error.message;
-    }finally{
-      if(!closed&&!autoScanTimer)autoScanTimer=setTimeout(tick,350);
-    }
-  };
-  autoScanTimer=setTimeout(tick,100);
-}
-async function openRemoteScan(eventId) {
-  if(!navigator.onLine){toast("ต้องออนไลน์เพื่อเชื่อมต่อมือถือสแกน","error");return;}
-  if(!eventId){toast("กรุณาเลือกรอบออกหน่วยก่อน","error");return;}
-  try{
-    const {data,error}=await db.functions.invoke("scan-bridge",{body:{action:"create",eventId}});
-    if(error||data?.error)throw new Error(data?.error||error.message);
-    const backdrop=document.createElement("div");
-    backdrop.className="modal-backdrop";
-    backdrop.innerHTML="<div class='modal'><div class='modal-head'><h3>มือถือสแกนประจำ</h3><button class='icon-btn' id='remote-scan-close'>✕</button></div>"+
-      "<div id='remote-qr-section' style='text-align:center'><div id='remote-qr-wrap' style='display:inline-grid;place-items:center;background:#fff;padding:12px;border:1px solid var(--line);border-radius:14px;min-height:250px;min-width:250px'></div>"+
-      "<p class='small-text'>สแกน QR ด้วยมือถือที่ต้องการใช้เป็นเครื่องสแกนประจำ</p><div class='field'><label>ลิงก์จับคู่มือถือ</label><input id='remote-scan-url' readonly></div>"+
-      "<div class='button-row' style='margin-top:10px;justify-content:center'><button class='btn secondary' id='remote-copy-link'>คัดลอกลิงก์จับคู่</button><span class='badge warning' id='remote-scan-time'>QR มีอายุ 5 นาที</span></div></div>"+
-      "<div id='remote-paired-device' class='notice good hide' style='margin-bottom:12px'>✓ มือถือเชื่อมต่อเป็นเครื่องสแกนประจำแล้ว ใช้งานซ้ำได้ ไม่ต้องสแกน QR ใหม่จนกว่าจะรีเซ็ตเปลี่ยนเครื่อง</div>"+
-      "<div class='notice info' id='remote-scan-status' style='margin-top:13px'>กำลังเตรียมการเชื่อมต่อ...</div>"+
-      "<div class='field' style='margin-top:12px'><label>ข้อความ OCR ที่มือถืออ่านได้ (ใช้ตรวจเทียบ)</label><textarea id='remote-ocr-preview' rows='4' readonly placeholder='จะแสดงเมื่อมือถือส่งข้อมูลกลับมา'></textarea></div>"+
-      "<div class='small-text'>เลขบัตรจะเติมในช่องลงทะเบียนและไฮไลต์สีเขียวเมื่อผ่านการตรวจสอบ ชื่อ-นามสกุลให้เจ้าหน้าที่ตรวจจากบัตรจริง</div>"+
-      "<div class='button-row' style='justify-content:flex-end;margin-top:15px'><button class='btn danger' id='remote-reset-device'>รีเซ็ต / เปลี่ยนมือถือ</button></div></div>";
-    document.body.appendChild(backdrop);
-    const urlInput=$("#remote-scan-url",backdrop);
-    const qrWrap=$("#remote-qr-wrap",backdrop);
-    let timer=null,closed=false,busy=false,paired=Boolean(data.paired),seconds=300,successTimer=null;
-    let sessionId=data.sessionId||null;
-    const qrSection=$("#remote-qr-section",backdrop);
-    const pairedBox=$("#remote-paired-device",backdrop);
-    const status=$("#remote-scan-status",backdrop);
-    const showPaired=()=>{
-      paired=true;
-      qrSection.classList.add("hide");
-      pairedBox.classList.remove("hide");
-      status.className="notice good";
-      status.textContent="มือถือพร้อมใช้งานแล้ว รอรับบัตรใบถัดไป...";
-    };
-    const close=async()=>{
-      if(closed)return;closed=true;
-      if(timer)clearInterval(timer);
-      if(successTimer)clearTimeout(successTimer);
-      if(!paired&&sessionId)await db.functions.invoke("scan-bridge",{body:{action:"cancel",sessionId}});
-      backdrop.remove();
-    };
-    $("#remote-scan-close",backdrop).onclick=close;
-    $("#remote-reset-device",backdrop).onclick=async()=>{
-      const button=$("#remote-reset-device",backdrop);
-      button.disabled=true;
-      try{
-        const reset=await db.functions.invoke("scan-bridge",{body:{action:"reset_device"}});
-        if(reset.error||reset.data?.error)throw new Error(reset.data?.error||reset.error.message);
-        closed=true;if(timer)clearInterval(timer);if(successTimer)clearTimeout(successTimer);
-        backdrop.remove();
-        toast("รีเซ็ตการเชื่อมต่อแล้ว สามารถสแกน QR ด้วยมือถือเครื่องใหม่ได้","success");
-      }catch(error){button.disabled=false;toast("รีเซ็ตไม่สำเร็จ: "+error.message,"error");}
-    };
-    if(!paired){
-      urlInput.value=data.scanUrl;
-      $("#remote-copy-link",backdrop).onclick=async()=>{try{if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(urlInput.value);}else{urlInput.select();document.execCommand("copy");}toast("คัดลอกลิงก์จับคู่แล้ว","success");}catch(error){urlInput.select();document.execCommand("copy");toast("เลือกข้อความลิงก์แล้ว สามารถคัดลอกได้","success");}};
-      try{
-        const QRModule=await import("https://esm.sh/qrcode@1.5.4");
-        const QR=QRModule.default||QRModule;
-        const drawQR=QR.toCanvas||QRModule.toCanvas;
-        if(!drawQR)throw new Error("QR library unavailable");
-        const canvas=document.createElement("canvas");
-        await drawQR(canvas,data.scanUrl,{width:230,margin:2,errorCorrectionLevel:"M"});
-        qrWrap.innerHTML="";qrWrap.appendChild(canvas);
-      }catch(error){qrWrap.textContent="สร้าง QR Code ไม่สำเร็จ กรุณาคัดลอกลิงก์จับคู่ด้านล่าง";}
-    }else{
-      showPaired();
-      status.textContent="พบมือถือที่จับคู่ไว้แล้ว ระบบกำลังเชื่อมต่อเพื่อรับข้อมูล...";
-    }
-    const poll=async()=>{
-      if(closed||busy)return;
-      busy=true;
-      try{
-        const result=await db.functions.invoke("scan-bridge",{body:{action:"poll_device"}});
-        if(result.error||result.data?.error)throw result.error||new Error(result.data.error);
-        const info=result.data||{};
-        if(info.paired&&!paired)showPaired();
-        if(!info.paired&&paired){
-          paired=false;qrSection.classList.remove("hide");pairedBox.classList.add("hide");
-          status.className="notice warn";status.textContent="มือถือถูกรีเซ็ตหรือยกเลิกการเชื่อมต่อแล้ว กรุณาปิดหน้าต่างและจับคู่ใหม่";
-          if(timer)clearInterval(timer);
-          return;
-        }
-        if(info.status==="completed"&&info.payload){
-          const payload=info.payload;
-          const field=$("#reg-national-id");
-          field.value=payload.nationalId||"";
-          field.classList.remove("ocr-review");
-          field.classList.add("ocr-valid");
-          setTimeout(()=>field.classList.remove("ocr-valid"),3000);
-          $("#remote-ocr-preview",backdrop).value=payload.ocrText||"";
-          status.className="notice good";
-          status.textContent="✓ รับเลขบัตรแล้วและผ่านการตรวจสอบ 13 หลัก ข้อมูลถูกเติมในแบบฟอร์มแล้ว";
-          await db.functions.invoke("scan-bridge",{body:{action:"ack",sessionId:info.sessionId}});
-          toast("ได้รับเลขบัตรจากมือถือแล้ว","success");
-          if(successTimer)clearTimeout(successTimer);
-          successTimer=setTimeout(()=>{
-            if(!closed&&paired){
-              status.className="notice good";
-              status.textContent="มือถือยังเชื่อมต่ออยู่ พร้อมสแกนบัตรใบถัดไป";
-            }
-          },2600);
-        }
-        if(!paired&&seconds<=0){
-          if(timer)clearInterval(timer);
-          status.className="notice warn";status.textContent="QR หมดอายุแล้ว กรุณาปิดหน้าต่างและสร้าง QR จับคู่ใหม่";
+          const result=await db.functions.invoke("patient-identity",{body:payload});
+          if(result.error||result.data?.error)throw result.error||new Error(result.data.error);
+          succeeded++;
         }
       }catch(error){
-        status.className="notice warn";
-        status.textContent="กำลังรอการเชื่อมต่อ: "+(error.message||"");
-      }finally{busy=false;}
-    };
-    timer=setInterval(()=>{
-      if(!paired){
-        seconds-=2;
-        $("#remote-scan-time",backdrop).textContent="QR เหลือ "+Math.max(0,Math.ceil(seconds/60))+" นาที";
+        failed++;
+        errors.push("แถว "+item.rowNumber+": "+(error.message||"นำเข้าไม่สำเร็จ"));
       }
-      poll();
-    },2000);
-    poll();
-  }catch(error){toast("เชื่อมต่อมือถือไม่สำเร็จ: "+(error.message||"กรุณาลองใหม่"),"error");}
+      status.textContent="กำลังนำเข้า "+(i+1)+" / "+validRows.length+" รายการ";
+      if(i%5===4||i===validRows.length-1){
+        status.textContent+=" · สำเร็จ "+succeeded+" · รอซิงก์ "+queued+" · ไม่สำเร็จ "+failed;
+        await new Promise((resolve)=>requestAnimationFrame(resolve));
+      }
+    }
+    importing=false;
+    $("#excel-import-cancel",backdrop).disabled=false;
+    const skipped=mappedRows.length-validRows.length;
+    const resultMessage="เสร็จสิ้น: บันทึกสำเร็จ "+succeeded+" รายการ, รอซิงก์ "+queued+" รายการ, ข้ามข้อมูลไม่ถูกต้อง "+skipped+" รายการ, บันทึกไม่สำเร็จ "+failed+" รายการ";
+    status.textContent=resultMessage;
+    previewArea.insertAdjacentHTML("beforeend","<div class='notice "+(failed||skipped?"warn":"good")+"'>"+esc(resultMessage)+"</div>"+
+      (errors.length?"<div class='notice warn'>"+errors.slice(0,10).map(esc).join("<br>")+(errors.length>10?"<br>และอีก "+(errors.length-10)+" รายการ":"")+"</div>":""));
+    if(queued)await updatePendingCount();
+    confirmButton.textContent="นำเข้าเสร็จแล้ว";
+    toast("นำเข้ารายชื่อเสร็จสิ้น","success");
+  };
 }
+
 async function submitRegistration(event) {
   event.preventDefault();
   const form=event.currentTarget;
