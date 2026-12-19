@@ -15,7 +15,7 @@ const $$ = (selector, root=document) => Array.from(root.querySelectorAll(selecto
 const state = {
   user: null, profile: null, view: "dashboard", events: [], patients: [],
   printPrefs: {
-    personal_fields: ["first_name","last_name","national_id","date_of_birth","age","sex","phone","address"],
+    personal_fields: ["first_name","last_name","national_id","date_of_birth","age","sex","phone"],
     include_latest_screening: false, leave_current_values_blank: true, auto_print_after_registration: true, copies: 1, paper_size: "A4", include_background: true
   },
   currentPrint: null, currentTemplate: null, selectedPrintTemplate: "", selectedElementId: null, patientSearchQuery: "",
@@ -26,7 +26,7 @@ const state = {
 };
 const personalFields = [
   ["first_name","ชื่อ"],["last_name","นามสกุล"],["national_id","เลขประจำตัวประชาชน"],
-  ["date_of_birth","วันเกิด"],["age","อายุ"],["sex","เพศ"],["phone","เบอร์โทรศัพท์"],["address","ที่อยู่"]
+  ["date_of_birth","วันเกิด"],["age","อายุ"],["sex","เพศ"],["phone","เบอร์โทรศัพท์"]
 ];
 const screeningLabels = {
   weight_kg:"น้ำหนัก (kg)", height_cm:"ส่วนสูง (cm)", bmi:"BMI",
@@ -822,17 +822,26 @@ async function submitRegistration(event) {
     submit.disabled=false;submit.textContent="บันทึกและไปหน้าพิมพ์ →";
   }
 }
+function normalizePrintPrefs() {
+  const allowedFields=new Set(personalFields.map(([key])=>key));
+  const selected=Array.isArray(state.printPrefs.personal_fields)?state.printPrefs.personal_fields:[];
+  state.printPrefs.personal_fields=selected.filter((key)=>allowedFields.has(key));
+  if(typeof state.printPrefs.include_background!=="boolean")state.printPrefs.include_background=true;
+}
 async function loadPrintPrefs() {
   if(!navigator.onLine) {
     const saved=localStorage.getItem("screencare-print-prefs");
     if(saved)state.printPrefs={...state.printPrefs,...JSON.parse(saved)};
+    normalizePrintPrefs();
     return;
   }
   const {data}=await db.from("print_preferences").select("settings").eq("user_id",state.user.id).maybeSingle();
   if(data?.settings)state.printPrefs={...state.printPrefs,...data.settings};
+  normalizePrintPrefs();
   localStorage.setItem("screencare-print-prefs",JSON.stringify(state.printPrefs));
 }
 async function savePrintPrefs() {
+  normalizePrintPrefs();
   localStorage.setItem("screencare-print-prefs",JSON.stringify(state.printPrefs));
   if(navigator.onLine) {
     const {error}=await db.from("print_preferences").upsert({user_id:state.user.id,settings:state.printPrefs,updated_at:new Date().toISOString()});
